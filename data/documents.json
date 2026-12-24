@@ -1,5 +1,19 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-23T00:00:00.000Z",
-  "documents": []
+  "updatedAt": "2026-12-24T12:59:51.818Z",
+  "documents": [
+    {
+      "id": "doc_my1kjssqnfls3s",
+      "title": "HCD中文版操作维修说明书说明书HCD96200-405046-100",
+      "description": "",
+      "categoryId": "policy",
+      "fileName": "HCD中文版操作维修说明书说明书HCD96200-405046-100.pdf",
+      "path": "docs/HCD中文版操作维修说明书说明书HCD96200-405046-100.pdf",
+      "size": 1394434,
+      "ext": "pdf",
+      "sort": 10,
+      "createdAt": "2026-12-24T12:59:51.818Z",
+      "updatedAt": "2026-12-24T12:59:51.818Z"
+    }
+  ]
 }
