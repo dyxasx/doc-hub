@@ -5,6 +5,7 @@
   const GitHubStore = window.DocHubGitHub;
   const $ = U.$;
 
+  const LS_LOCAL_ACCOUNT = 'dochub_local_account_v1';
   const LS_LOCAL_HASH = 'dochub_local_password_hash_v1';
   const LS_ENC_TOKEN = 'dochub_encrypted_token_v1';
 
@@ -31,8 +32,20 @@
     if (text) $('#busy-text').textContent = text;
   }
 
+  function effectiveAccount() {
+    return cfg.adminAccount || localStorage.getItem(LS_LOCAL_ACCOUNT) || '';
+  }
+
   function effectiveHash() {
     return cfg.adminPasswordHash || localStorage.getItem(LS_LOCAL_HASH) || '';
+  }
+
+  function effectiveEncryptedToken() {
+    return cfg.adminTokenEncrypted || localStorage.getItem(LS_ENC_TOKEN) || '';
+  }
+
+  function hasAdminConfig() {
+    return !!(effectiveAccount() && effectiveHash() && effectiveEncryptedToken());
   }
 
   function showError(id, msg) {
@@ -74,48 +87,44 @@
       showError('login-error', '请先在 public/js/config.js 中填写 owner 与 repo，再重新部署。');
       $('#btn-login').disabled = true;
     }
-    if (!effectiveHash()) $('#setup-box').hidden = false;
-    if (localStorage.getItem(LS_ENC_TOKEN)) {
-      $('#login-token').placeholder = '已保存加密凭据，可直接输入密码登录';
-    }
+    if (!hasAdminConfig()) $('#setup-box').hidden = false;
     bindEvents();
   }
 
   async function doLogin(e) {
     if (e) e.preventDefault();
     showError('login-error', '');
+    const account = $('#login-account').value.trim();
     const pwd = $('#login-pwd').value;
+    const expectedAccount = effectiveAccount();
     const hash = effectiveHash();
-    if (!hash) { showError('login-error', '请先完成管理员密码初始化'); return; }
+    const encToken = effectiveEncryptedToken();
+    if (!expectedAccount || !hash || !encToken) { showError('login-error', '请先完成管理员初始化配置'); return; }
+    if (!account) { showError('login-error', '请输入管理员账号'); return; }
     if (!pwd) { showError('login-error', '请输入管理员密码'); return; }
+
     const actual = await U.hashPassword(pwd, cfg.adminSalt);
-    if (actual !== hash) { showError('login-error', '管理员密码不正确'); return; }
-
-    let token = $('#login-token').value.trim();
-    if (!token && localStorage.getItem(LS_ENC_TOKEN)) {
-      try {
-        token = await U.decryptToken(localStorage.getItem(LS_ENC_TOKEN), pwd, cfg.adminSalt);
-      } catch (_) {
-        showError('login-error', '本机保存的凭据无法解密（密码可能已变更），请手动输入 GitHub Token');
-        return;
-      }
+    if (account !== expectedAccount || actual !== hash) {
+      showError('login-error', '账号或密码不正确');
+      return;
     }
-    if (!token) { showError('login-error', '请输入 GitHub Personal Access Token'); return; }
 
-    setBusy(true, '正在校验 GitHub Token…');
+    setBusy(true, '正在校验身份与仓库权限…');
     try {
+      let token;
+      try {
+        token = await U.decryptToken(encToken, pwd, cfg.adminSalt);
+      } catch (_) {
+        throw new Error('仓库写入凭据无法解密，请重新生成管理员配置');
+      }
+      if (!token) throw new Error('仓库写入凭据为空，请重新生成管理员配置');
+
       const store = new GitHubStore(cfg, token);
       const login = await store.verifyToken();
       state.token = token;
       state.password = pwd;
       state.githubUser = login;
       state.store = store;
-      if ($('#remember-token').checked) {
-        const enc = await U.encryptToken(token, pwd, cfg.adminSalt);
-        localStorage.setItem(LS_ENC_TOKEN, enc);
-      } else {
-        localStorage.removeItem(LS_ENC_TOKEN);
-      }
       $('#login-view').hidden = true;
       $('#app-view').hidden = false;
       $('#repo-pill').textContent = `${cfg.owner}/${cfg.repo} · ${cfg.branch}`;
@@ -489,33 +498,133 @@
     });
   }
 
+  /* ---------------- 修改管理员账号/密码 ---------------- */
+
+  function replaceConfigField(text, key, value) {
+    const re = new RegExp(`(\\b${key}\\s*:\\s*)(['"])[^'"]*\\2`, 'm');
+    if (!re.test(text)) throw new Error(`config.js 中缺少 ${key} 字段，无法自动更新`);
+    return text.replace(re, (_, prefix, quote) => {
+      const safe = String(value).replace(/\\/g, '\\\\').replace(new RegExp(quote, 'g'), '\\' + quote);
+      return prefix + quote + safe + quote;
+    });
+  }
+
+  function openChangePwd() {
+    $('#pwd-old').value = '';
+    $('#pwd-account').value = effectiveAccount();
+    $('#pwd-new').value = '';
+    $('#pwd-new2').value = '';
+    showError('pwd-error', '');
+    openModal('pwd-mask');
+    $('#pwd-old').focus();
+  }
+
+  async function saveChangePwd() {
+    showError('pwd-error', '');
+    const oldPwd = $('#pwd-old').value;
+    const account = $('#pwd-account').value.trim();
+    const newPwd = $('#pwd-new').value;
+    const newPwd2 = $('#pwd-new2').value;
+    if (!oldPwd) return showError('pwd-error', '请输入当前密码');
+    if (await U.hashPassword(oldPwd, cfg.adminSalt) !== effectiveHash()) {
+      return showError('pwd-error', '当前密码不正确');
+    }
+    if (!account) return showError('pwd-error', '请输入管理员账号');
+    if (newPwd.length < 8) return showError('pwd-error', '新密码至少 8 位');
+    if (newPwd !== newPwd2) return showError('pwd-error', '两次输入的新密码不一致');
+    if (account === effectiveAccount() && newPwd === oldPwd) {
+      return showError('pwd-error', '账号和密码均未变化');
+    }
+    if (!state.token) return showError('pwd-error', '登录凭据已失效，请重新登录');
+
+    setBusy(true, '正在加密新凭据并更新 config.js…');
+    try {
+      const newHash = await U.hashPassword(newPwd, cfg.adminSalt);
+      const newEnc = await U.encryptToken(state.token, newPwd, cfg.adminSalt);
+      const cfgPath = 'public/js/config.js';
+      const file = await state.store.readFile(cfgPath);
+      let text = file.text;
+      text = replaceConfigField(text, 'adminAccount', account);
+      text = replaceConfigField(text, 'adminPasswordHash', newHash);
+      text = replaceConfigField(text, 'adminTokenEncrypted', newEnc);
+
+      const res = await state.store.commitChanges({
+        message: 'chore: 更新管理员账号与密码',
+        changes: [{ path: cfgPath, base64: U.base64FromUTF8(text) }]
+      });
+      console.info('[doc-hub] password updated:', res.html_url);
+
+      cfg.adminAccount = account;
+      cfg.adminPasswordHash = newHash;
+      cfg.adminTokenEncrypted = newEnc;
+      state.password = newPwd;
+      localStorage.removeItem(LS_LOCAL_ACCOUNT);
+      localStorage.removeItem(LS_LOCAL_HASH);
+      localStorage.removeItem(LS_ENC_TOKEN);
+
+      closeModal('pwd-mask');
+      $('#pwd-old').value = ''; $('#pwd-new').value = ''; $('#pwd-new2').value = '';
+      U.toast('已提交 GitHub，约 1~2 分钟后生效，届时请用新账号密码登录', 'success');
+    } catch (err) {
+      showError('pwd-error', err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /* ---------------- 事件绑定 ---------------- */
 
   function bindEvents() {
     $('#btn-gen-hash').addEventListener('click', async () => {
+      const account = $('#setup-account').value.trim();
       const a = $('#setup-pwd').value, b = $('#setup-pwd2').value;
+      const token = $('#setup-token').value.trim();
       showError('setup-error', '');
-      if (a.length < 6) return showError('setup-error', '密码长度至少 6 位');
+      if (!account) return showError('setup-error', '请输入管理员账号');
+      if (a.length < 8) return showError('setup-error', '密码长度至少 8 位');
       if (a !== b) return showError('setup-error', '两次输入的密码不一致');
-      const hash = await U.hashPassword(a, cfg.adminSalt);
-      $('#hash-output').value = hash;
-      $('#hash-box').hidden = false;
-      $('#setup-pwd').value = ''; $('#setup-pwd2').value = '';
-      U.toast('哈希已生成，请复制并填入 config.js', 'success');
+      if (!token) return showError('setup-error', '请输入 GitHub Personal Access Token');
+      setBusy(true, '正在生成加密配置…');
+      try {
+        const hash = await U.hashPassword(a, cfg.adminSalt);
+        const enc = await U.encryptToken(token, a, cfg.adminSalt);
+        const safeAccount = account.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        $('#hash-output').value =
+          `adminAccount: '${safeAccount}',\n` +
+          `adminPasswordHash: '${hash}',\n` +
+          `adminTokenEncrypted: '${enc}'`;
+        $('#hash-box').hidden = false;
+        $('#setup-pwd').value = ''; $('#setup-pwd2').value = ''; $('#setup-token').value = '';
+        U.toast('配置已生成，请复制并填入 public/js/config.js', 'success');
+      } catch (err) {
+        showError('setup-error', err.message);
+      } finally {
+        setBusy(false);
+      }
     });
     $('#btn-copy-hash').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText($('#hash-output').value); U.toast('已复制', 'success'); }
       catch (_) { $('#hash-output').select(); document.execCommand('copy'); U.toast('已复制', 'success'); }
     });
     $('#btn-local-hash').addEventListener('click', () => {
-      const hash = $('#hash-output').value;
-      if (!hash) return;
+      const account = $('#setup-account').value.trim();
+      const text = $('#hash-output').value;
+      if (!account || !text) return;
+      const hash = (text.match(/adminPasswordHash: '([^']+)'/) || [])[1];
+      const enc = (text.match(/adminTokenEncrypted: '([^']+)'/) || [])[1];
+      if (!hash || !enc) return;
+      localStorage.setItem(LS_LOCAL_ACCOUNT, account);
       localStorage.setItem(LS_LOCAL_HASH, hash);
+      localStorage.setItem(LS_ENC_TOKEN, enc);
       $('#setup-box').hidden = true;
-      U.toast('已在本机启用密码，请输入刚才设置的密码并登录', 'success');
+      U.toast('已在本机启用，请输入账号和密码登录', 'success');
+      $('#login-account').value = account;
       $('#login-pwd').focus();
     });
     $('#login-form').addEventListener('submit', doLogin);
+
+    $('#btn-change-pwd').addEventListener('click', openChangePwd);
+    $('#btn-save-pwd').addEventListener('click', saveChangePwd);
 
     $('#btn-logout').addEventListener('click', () => {
       state.token = ''; state.password = ''; state.store = null;

@@ -1,7 +1,8 @@
 /**
  * 部署配置（部署前必改）
  * 本文件会随 H5 一起公开，请勿在此填写 GitHub Token 或明文密码。
- * 管理员密码只保存 SHA-256 加盐哈希，Token 由管理员登录时输入并加密保存在其本机浏览器。
+ * 登录只需管理员账号 + 密码；只保存密码 SHA-256 加盐哈希，
+ * GitHub PAT 由管理员密码派生密钥（PBKDF2 + AES-GCM）加密后保存在 adminTokenEncrypted。
  */
 window.DOC_HUB_CONFIG = {
   // GitHub 仓库所有者（用户名或组织名）
@@ -15,9 +16,13 @@ window.DOC_HUB_CONFIG = {
   docsDir: 'docs',
   dataDir: 'data',
 
+  // 管理员账号（登录时输入）
+  adminAccount: 'yrkj',
   // 管理员密码哈希：SHA-256(adminSalt + ':' + 密码) 的十六进制小写字符串
-  // 留空时后台首次访问会引导设置密码（可一键生成哈希）
-  adminPasswordHash: 'c5e5b7df5cde5b4f0ec971d807ef7574666e031bafe8be905852e39e6bab954b',
+  adminPasswordHash: 'b612784d99cf3939eab4b4cde533a71a24cdafe47c4078c0b06603d8f846467c',
+  // GitHub PAT 密文：以管理员密码派生 AES-256-GCM 密钥加密，base64(iv + ciphertext + tag)
+  adminTokenEncrypted: 'o3aF8TkL014z0pYksnTrkr2HjrufJFDeZfFfQ9sc7pdKlPI7y1blImzX0EX3p6F+/LzZWWdi/9wrGyMbQvnEy2tUEVM=',
+  // 改密码或轮换 PAT 时需同步重算上述哈希与密文
   adminSalt: 'doc-hub-static-admin-v1',
 
   // 上传限制

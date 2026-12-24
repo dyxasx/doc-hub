@@ -18,25 +18,34 @@
       <h1>文档管理后台</h1>
       <p class="login-sub">纯静态方案 · 变更直接提交到 GitHub 仓库</p>
 
-      <!-- 首次设置密码 -->
+      <!-- 首次初始化管理员凭据 -->
       <div class="setup-box" id="setup-box" hidden>
-        <div class="setup-title">首次使用：设置管理员密码</div>
-        <p class="setup-desc">密码哈希会写入 <code>public/js/config.js</code> 的 <code>adminPasswordHash</code> 后永久生效；也可先仅保存在本机浏览器立即使用。</p>
+        <div class="setup-title">首次使用：生成管理员配置</div>
+        <p class="setup-desc">填写账号、密码与 GitHub PAT，生成 <code>adminPasswordHash</code> 和 <code>adminTokenEncrypted</code> 并写入 <code>public/js/config.js</code> 后即可只凭账号密码登录；也可先仅保存在本机浏览器立即使用。</p>
         <div class="field">
-          <label for="setup-pwd">设置密码（至少 6 位）</label>
+          <label for="setup-account">管理员账号</label>
+          <input id="setup-account" autocomplete="username" placeholder="如：admin">
+        </div>
+        <div class="field">
+          <label for="setup-pwd">设置密码（至少 8 位）</label>
           <input id="setup-pwd" type="password" autocomplete="new-password" placeholder="请输入管理员密码">
         </div>
         <div class="field">
           <label for="setup-pwd2">确认密码</label>
           <input id="setup-pwd2" type="password" autocomplete="new-password" placeholder="再次输入密码">
         </div>
+        <div class="field">
+          <label for="setup-token">GitHub 个人访问令牌（PAT）</label>
+          <input id="setup-token" type="password" autocomplete="off" placeholder="ghp_... / github_pat_...">
+          <div class="hint">需勾选仓库 Contents 读写权限。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">前往创建 Token ↗</a></div>
+        </div>
         <div class="field-error" id="setup-error"></div>
-        <button class="btn btn-primary" id="btn-gen-hash" style="width:100%">生成密码哈希</button>
+        <button class="btn btn-primary" id="btn-gen-hash" style="width:100%">生成管理员配置</button>
         <div class="hash-box" id="hash-box" hidden>
-          <div class="hash-label">将下方哈希复制到 <code>config.js</code> 的 <code>adminPasswordHash</code>：</div>
-          <textarea id="hash-output" readonly rows="3"></textarea>
+          <div class="hash-label">将下方配置复制到 <code>public/js/config.js</code> 对应字段：</div>
+          <textarea id="hash-output" readonly rows="8"></textarea>
           <div class="hash-actions">
-            <button class="btn btn-ghost btn-sm" id="btn-copy-hash">复制哈希</button>
+            <button class="btn btn-ghost btn-sm" id="btn-copy-hash">复制配置</button>
             <button class="btn btn-soft btn-sm" id="btn-local-hash">仅本机启用并继续</button>
           </div>
         </div>
@@ -44,15 +53,13 @@
 
       <form id="login-form">
         <div class="field">
+          <label for="login-account">管理员账号</label>
+          <input id="login-account" autocomplete="username" placeholder="请输入管理员账号">
+        </div>
+        <div class="field">
           <label for="login-pwd">管理员密码</label>
           <input id="login-pwd" type="password" autocomplete="current-password" placeholder="请输入管理员密码">
         </div>
-        <div class="field">
-          <label for="login-token">GitHub 个人访问令牌（PAT）</label>
-          <input id="login-token" type="password" autocomplete="off" placeholder="ghp_... / github_pat_...">
-          <div class="hint">需勾选仓库 Contents 读写权限。<a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">前往创建 Token ↗</a></div>
-        </div>
-        <label class="check-row"><input type="checkbox" id="remember-token" checked> 记住本机（Token 用密码加密后保存在浏览器）</label>
         <div class="field-error" id="login-error"></div>
         <button class="btn btn-primary" id="btn-login" type="submit" style="width:100%;height:42px">登录管理后台</button>
       </form>
@@ -70,6 +77,7 @@
         </div>
         <div class="topbar-right">
           <span class="user-pill" id="user-pill"></span>
+          <button class="btn btn-ghost btn-sm" id="btn-change-pwd">修改密码</button>
           <a class="btn btn-ghost btn-sm" href="index.html" target="_blank">查看 H5</a>
           <button class="btn btn-ghost btn-sm" id="btn-logout">退出</button>
         </div>
@@ -197,6 +205,25 @@
       <div class="modal-foot">
         <button class="btn btn-ghost" data-close="cat-mask">取消</button>
         <button class="btn btn-primary" id="btn-save-cat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 修改管理员账号/密码弹窗 -->
+  <div class="modal-mask" id="pwd-mask">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pwd-modal-title">
+      <div class="modal-head"><h3 id="pwd-modal-title">修改管理员账号 / 密码</h3><button class="modal-close" data-close="pwd-mask">×</button></div>
+      <div class="modal-body">
+        <div class="field"><label for="pwd-old">当前密码 *</label><input id="pwd-old" type="password" autocomplete="current-password" placeholder="请输入当前管理员密码"></div>
+        <div class="field"><label for="pwd-account">管理员账号 *</label><input id="pwd-account" autocomplete="username" placeholder="登录时使用的账号"></div>
+        <div class="field"><label for="pwd-new">新密码 *（至少 8 位）</label><input id="pwd-new" type="password" autocomplete="new-password" placeholder="建议使用 12 位以上大小写、数字与符号组合"></div>
+        <div class="field"><label for="pwd-new2">确认新密码 *</label><input id="pwd-new2" type="password" autocomplete="new-password" placeholder="再次输入新密码"></div>
+        <div class="field-error" id="pwd-error"></div>
+        <div class="hint">保存后会自动重新加密仓库凭据并更新 <code>public/js/config.js</code>，提交到 GitHub；等待 Cloudflare Pages 约 1~2 分钟重建完成后，全站均需使用新账号密码登录。</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="pwd-mask">取消</button>
+        <button class="btn btn-primary" id="btn-save-pwd">保存并更新配置</button>
       </div>
     </div>
   </div>

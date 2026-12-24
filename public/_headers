@@ -2,10 +2,16 @@
   Cache-Control: no-cache, no-store, must-revalidate
   X-Content-Type-Options: nosniff
 
+/
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
 /admin.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/admin
   Cache-Control: no-cache, no-store, must-revalidate
 
 /js/config.js

@@ -64,12 +64,18 @@
       return user && user.login;
     }
 
-    /** 读取仓库内 JSON 清单（始终获取最新版本，不受 CDN 缓存影响） */
-    async readJSON(repoPath) {
+    /** 读取仓库内文本文件（始终获取最新版本，不受 CDN 缓存影响） */
+    async readFile(repoPath) {
       const p = String(repoPath).replace(/^\/+/, '');
       const data = await this._request('GET', this._repo(`/contents/${p.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(this.cfg.branch)}`));
-      if (!data || data.type !== 'file') throw new Error('清单文件不存在：' + p);
-      return { data: JSON.parse(U.utf8FromBase64(data.content)), sha: data.sha };
+      if (!data || data.type !== 'file') throw new Error('仓库文件不存在：' + p);
+      return { text: U.utf8FromBase64(data.content), sha: data.sha };
+    }
+
+    /** 读取仓库内 JSON 清单 */
+    async readJSON(repoPath) {
+      const res = await this.readFile(repoPath);
+      return { data: JSON.parse(res.text), sha: res.sha };
     }
 
     async getRef() {
