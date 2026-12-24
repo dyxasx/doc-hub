@@ -108,14 +108,12 @@
         return;
       }
 
-      document.title = 'STEP:hash';
       const actual = await U.hashPassword(pwd, cfg.adminSalt);
       if (account !== expectedAccount || actual !== hash) {
         showError('login-error', '账号或密码不正确');
         return;
       }
 
-      document.title = 'STEP:decrypt';
       setBusy(true, '正在校验身份与仓库权限…');
       try {
         let token;
@@ -128,13 +126,11 @@
 
         const store = new GitHubStore(cfg, token);
         let login;
-        document.title = 'STEP:verify';
         try {
           login = await store.verifyToken();
         } catch (e) {
           throw new Error('GitHub 身份校验失败：' + ((e && e.message) || '未知错误'));
         }
-        document.title = 'STEP:load';
         state.token = token;
         state.password = pwd;
         state.githubUser = login;
@@ -145,13 +141,11 @@
         $('#user-pill').textContent = '@' + login;
         await loadData();
       } catch (err) {
-        document.title = 'STEP:err:' + (err.message || '?');
         showError('login-error', err.message);
       } finally {
         setBusy(false);
       }
     } catch (err) {
-      document.title = 'STEP:outererr:' + ((err && err.message) || '?');
       console.error('[doc-hub] login error:', err);
       showError('login-error', '登录异常：' + ((err && err.message) || String(err)));
       setBusy(false);
