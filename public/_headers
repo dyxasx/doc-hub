@@ -14,5 +14,8 @@
 /admin
   Cache-Control: no-cache, no-store, must-revalidate
 
-/js/config.js
+/js/*
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/css/*
   Cache-Control: no-cache, no-store, must-revalidate

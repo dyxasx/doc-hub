@@ -94,45 +94,55 @@
   async function doLogin(e) {
     if (e) e.preventDefault();
     showError('login-error', '');
-    const account = $('#login-account').value.trim();
-    const pwd = $('#login-pwd').value;
-    const expectedAccount = effectiveAccount();
-    const hash = effectiveHash();
-    const encToken = effectiveEncryptedToken();
-    if (!expectedAccount || !hash || !encToken) { showError('login-error', '请先完成管理员初始化配置'); return; }
-    if (!account) { showError('login-error', '请输入管理员账号'); return; }
-    if (!pwd) { showError('login-error', '请输入管理员密码'); return; }
-
-    const actual = await U.hashPassword(pwd, cfg.adminSalt);
-    if (account !== expectedAccount || actual !== hash) {
-      showError('login-error', '账号或密码不正确');
-      return;
-    }
-
-    setBusy(true, '正在校验身份与仓库权限…');
     try {
-      let token;
-      try {
-        token = await U.decryptToken(encToken, pwd, cfg.adminSalt);
-      } catch (_) {
-        throw new Error('仓库写入凭据无法解密，请重新生成管理员配置');
+      const account = $('#login-account').value.trim();
+      const pwd = $('#login-pwd').value;
+      const expectedAccount = effectiveAccount();
+      const hash = effectiveHash();
+      const encToken = effectiveEncryptedToken();
+      if (!expectedAccount || !hash || !encToken) { showError('login-error', '请先完成管理员初始化配置'); return; }
+      if (!account) { showError('login-error', '请输入管理员账号'); return; }
+      if (!pwd) { showError('login-error', '请输入管理员密码'); return; }
+      if (!window.crypto || !crypto.subtle) {
+        showError('login-error', '当前浏览器环境不支持加密校验，请改用系统浏览器打开后台（或检查是否启用了 HTTPS/代理拦截）');
+        return;
       }
-      if (!token) throw new Error('仓库写入凭据为空，请重新生成管理员配置');
 
-      const store = new GitHubStore(cfg, token);
-      const login = await store.verifyToken();
-      state.token = token;
-      state.password = pwd;
-      state.githubUser = login;
-      state.store = store;
-      $('#login-view').hidden = true;
-      $('#app-view').hidden = false;
-      $('#repo-pill').textContent = `${cfg.owner}/${cfg.repo} · ${cfg.branch}`;
-      $('#user-pill').textContent = '@' + login;
-      await loadData();
+      const actual = await U.hashPassword(pwd, cfg.adminSalt);
+      if (account !== expectedAccount || actual !== hash) {
+        showError('login-error', '账号或密码不正确');
+        return;
+      }
+
+      setBusy(true, '正在校验身份与仓库权限…');
+      try {
+        let token;
+        try {
+          token = await U.decryptToken(encToken, pwd, cfg.adminSalt);
+        } catch (_) {
+          throw new Error('仓库写入凭据无法解密，请重新生成管理员配置');
+        }
+        if (!token) throw new Error('仓库写入凭据为空，请重新生成管理员配置');
+
+        const store = new GitHubStore(cfg, token);
+        const login = await store.verifyToken();
+        state.token = token;
+        state.password = pwd;
+        state.githubUser = login;
+        state.store = store;
+        $('#login-view').hidden = true;
+        $('#app-view').hidden = false;
+        $('#repo-pill').textContent = `${cfg.owner}/${cfg.repo} · ${cfg.branch}`;
+        $('#user-pill').textContent = '@' + login;
+        await loadData();
+      } catch (err) {
+        showError('login-error', err.message);
+      } finally {
+        setBusy(false);
+      }
     } catch (err) {
-      showError('login-error', err.message);
-    } finally {
+      console.error('[doc-hub] login error:', err);
+      showError('login-error', '登录异常：' + ((err && err.message) || String(err)));
       setBusy(false);
     }
   }
