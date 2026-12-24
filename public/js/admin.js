@@ -119,13 +119,18 @@
         let token;
         try {
           token = await U.decryptToken(encToken, pwd, cfg.adminSalt);
-        } catch (_) {
-          throw new Error('仓库写入凭据无法解密，请重新生成管理员配置');
+        } catch (e) {
+          throw new Error('仓库写入凭据解密失败：' + ((e && (e.message || e.name)) || '未知错误'));
         }
         if (!token) throw new Error('仓库写入凭据为空，请重新生成管理员配置');
 
         const store = new GitHubStore(cfg, token);
-        const login = await store.verifyToken();
+        let login;
+        try {
+          login = await store.verifyToken();
+        } catch (e) {
+          throw new Error('GitHub 身份校验失败：' + ((e && e.message) || '未知错误'));
+        }
         state.token = token;
         state.password = pwd;
         state.githubUser = login;
