@@ -222,54 +222,68 @@ async function uploadFileToGitHub(cfg, filePath, base64Content) {
   await commitFiles(cfg, `upload file ${filePath}`, [{ path: filePath, sha: blobSha }]);
 }
 
-// 流式上传文件到 GitHub：把请求体二进制边读边转 base64，直接流入 create blob 的 JSON 请求体，
-// 全程只占当前分片的少量内存（避免 56MB+ 文件在 Worker 128MB 内存里同时持有 raw + base64 + JSON 多份副本）。
-async function uploadStreamToGitHub(cfg, readableSrc, size) {
-  if (!cfg.GH_TOKEN) throw new Error("GITHUB_TOKEN 未配置");
+// 大文件走 GitHub Release 附件存储：uploads.github.com 接受原始二进制流（单附件上限 2GB），
+// 不需要 base64（+33% 体积），也不进 Git 历史；56MB+ 文件也不会触发 blob API 的 422 过大限制。
+const STORAGE_RELEASE_TAG = "doc-files-storage";
+let _storageReleaseId = null;
 
-  const prefix = '{"content":"';
-  const suffix = '","encoding":"base64"}';
-  const b64Len = Math.ceil(size / 3) * 4;
-  const totalLen = prefix.length + b64Len + suffix.length;
-
-  let readable, writable;
-  if (typeof FixedLengthStream !== "undefined") {
-    const fl = new FixedLengthStream(totalLen);
-    readable = fl.readable;
-    writable = fl.writable;
-  } else {
-    // 环境无 FixedLengthStream 时退化为普通流（GitHub 可能要求 Content-Length）
-    const ts = new TransformStream();
-    readable = ts.readable;
-    writable = ts.writable;
+async function getStorageRelease(cfg) {
+  if (_storageReleaseId) return _storageReleaseId;
+  const apiBase = `https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}`;
+  let res = await fetch(`${apiBase}/releases/tags/${STORAGE_RELEASE_TAG}`, { headers: ghHeaders(cfg) });
+  if (res.status === 200) {
+    _storageReleaseId = (await res.json()).id;
+    return _storageReleaseId;
   }
-  const encoder = new TextEncoder();
+  if (res.status !== 404) throw new Error(`读取存储发布记录失败: HTTP ${res.status}`);
+  res = await fetch(`${apiBase}/releases`, {
+    method: "POST",
+    headers: { ...ghHeaders(cfg), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tag_name: STORAGE_RELEASE_TAG,
+      name: "文档文件存储",
+      body: "H5 文档中心上传的文件本体（由 /api/documents/raw 上传，通过 /api/documents/:id/file 读取）。请勿手动删除此 Release 及其附件。",
+      draft: false,
+      prerelease: false,
+    }),
+  });
+  if (res.status === 201) {
+    _storageReleaseId = (await res.json()).id;
+    return _storageReleaseId;
+  }
+  // 并发创建时可能返回 422：再查一次
+  const retry = await fetch(`${apiBase}/releases/tags/${STORAGE_RELEASE_TAG}`, { headers: ghHeaders(cfg) });
+  if (retry.status === 200) {
+    _storageReleaseId = (await retry.json()).id;
+    return _storageReleaseId;
+  }
+  const t = await res.text().catch(() => "");
+  throw new Error(`创建存储发布记录失败: HTTP ${res.status}${t ? " " + t.slice(0, 120) : ""}`);
+}
+
+function makeFixedStream(len) {
+  if (typeof FixedLengthStream !== "undefined") {
+    const fl = new FixedLengthStream(len);
+    return { readable: fl.readable, writable: fl.writable };
+  }
+  const ts = new TransformStream();
+  return { readable: ts.readable, writable: ts.writable };
+}
+
+// 边读请求体边流入 GitHub Release 附件上传接口，内存占用只有单个分片
+async function uploadStreamToRelease(cfg, readableSrc, size, assetName) {
+  const releaseId = await getStorageRelease(cfg);
+  const { readable, writable } = makeFixedStream(size);
 
   const pump = (async () => {
     const writer = writable.getWriter();
     const reader = readableSrc.getReader();
     try {
-      await writer.write(encoder.encode(prefix));
-      let carry = new Uint8Array(0);
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (!value || !value.byteLength) continue;
-        let buf;
-        if (carry.length) {
-          buf = new Uint8Array(carry.length + value.byteLength);
-          buf.set(carry, 0);
-          buf.set(value, carry.length);
-        } else {
-          buf = value;
-        }
-        const rem = buf.byteLength % 3;
-        const usable = buf.byteLength - rem;
-        carry = rem ? buf.slice(usable) : new Uint8Array(0);
-        if (usable > 0) await writer.write(encoder.encode(bytesToB64(buf.subarray(0, usable))));
+        if (value && value.byteLength) await writer.write(value);
       }
-      if (carry.length) await writer.write(encoder.encode(bytesToB64(carry)));
-      await writer.write(encoder.encode(suffix));
       await writer.close();
     } catch (err) {
       try { await reader.cancel(err); } catch (_) { /* ignore */ }
@@ -277,18 +291,31 @@ async function uploadStreamToGitHub(cfg, readableSrc, size) {
       throw err;
     }
   })();
-  pump.catch(() => { /* 错误通过 fetch 失败体现 */ });
+  pump.catch(() => { /* 错误由 fetch 抛出体现 */ });
 
-  const blobRes = await fetch(`https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/git/blobs`, {
+  const url = `https://uploads.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/releases/${releaseId}/assets?name=${encodeURIComponent(assetName)}`;
+  const res = await fetch(url, {
     method: "POST",
-    headers: { ...ghHeaders(cfg), "Content-Type": "application/json" },
+    headers: { ...ghHeaders(cfg), "Content-Type": "application/octet-stream" },
     body: readable,
   });
-  if (blobRes.status !== 201) {
-    const t = await blobRes.text().catch(() => "");
-    throw new Error(`GitHub 上传失败（blob HTTP ${blobRes.status}）${t ? ": " + t.slice(0, 180) : ""}`);
+  if (res.status !== 201) {
+    const t = await res.text().catch(() => "");
+    throw new Error(`GitHub 上传附件失败（HTTP ${res.status}）${t ? ": " + t.slice(0, 180) : ""}`);
   }
-  return (await blobRes.json()).sha;
+  return await res.json();
+}
+
+async function deleteReleaseAsset(cfg, assetId) {
+  if (!cfg.GH_TOKEN || !assetId) return;
+  try {
+    await fetch(`https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/releases/assets/${assetId}`, {
+      method: "DELETE",
+      headers: ghHeaders(cfg),
+    });
+  } catch (e) {
+    console.log("[store] deleteReleaseAsset error:", e.message);
+  }
 }
 
 async function deleteFileFromGitHub(cfg, filePath) {
@@ -552,7 +579,23 @@ async function handleDownloadFile(cfg, id) {
     ...CORS_HEADERS,
   };
 
-  // 文件本体存在 GitHub 仓库 data/files/ 目录
+  // 新版上传的文件存在 GitHub Release 附件（uploads.github.com，支持大文件）；历史文档仍在仓库 data/files/
+  if (doc.assetId) {
+    const assetApi = `https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/releases/assets/${doc.assetId}`;
+    let res = await fetch(assetApi, {
+      headers: { ...ghHeaders(cfg), Accept: "application/octet-stream" },
+      redirect: "follow",
+      cf: { cacheTtl: 0, cacheEverything: false },
+    });
+    if (res.status !== 200 && doc.assetUrl) {
+      res = await fetch(doc.assetUrl, { redirect: "follow", cf: { cacheTtl: 0, cacheEverything: false } });
+    }
+    if (res.status === 200) {
+      return new Response(res.body, { status: 200, headers });
+    }
+  }
+
+  // 历史文档：文件本体存在 GitHub 仓库 data/files/ 目录
   // 文件路径含唯一ID、内容不可变，直接走 raw（带认证头回源拿数据，不受 CDN 缓存影响）
   if (doc.filePath) {
     const rawUrl = `https://raw.githubusercontent.com/${cfg.GH_OWNER}/${cfg.GH_REPO}/${cfg.GH_BRANCH}/${doc.filePath}`;
@@ -593,13 +636,11 @@ async function handleUploadDocumentRaw(cfg, request) {
 
   const docId = "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const safeName = safeFilename(filename);
-  const filePath = `${FILES_DIR}/${docId}-${safeName}`;
 
-  // 2. 流式上传文件本体到 GitHub（Git Data API）
-  const blobSha = await uploadStreamToGitHub(cfg, request.body, size);
-  await commitFiles(cfg, `upload file ${filePath}`, [{ path: filePath, sha: blobSha }]);
+  // 2. 流式上传文件本体到 GitHub Release 附件（不经 base64、不进 Git 历史，大文件不占 Worker 内存）
+  const asset = await uploadStreamToRelease(cfg, request.body, size, `${docId}-${safeName}`);
 
-  // 3. 元数据写入 store.json
+  // 3. 元数据写入 store.json；失败则回滚删除刚上传的附件
   const doc = {
     id: docId,
     title: title || filename.replace(/\.[^.]+$/, ""),
@@ -609,14 +650,20 @@ async function handleUploadDocumentRaw(cfg, request) {
     filetype: filename.split(".").pop().toLowerCase(),
     mimeType,
     fileSize: size,
-    filePath,
+    assetId: asset.id,
+    assetUrl: asset.browser_download_url,
     downloadCount: 0,
     uploadTime: Date.now(),
   };
 
-  data.documents = data.documents || [];
-  data.documents.push(doc);
-  await saveData(cfg, data);
+  try {
+    data.documents = data.documents || [];
+    data.documents.push(doc);
+    await saveData(cfg, data);
+  } catch (err) {
+    await deleteReleaseAsset(cfg, asset.id);
+    throw err;
+  }
 
   return json({ success: true, message: "上传成功", id: docId, title: doc.title });
 }
@@ -672,7 +719,8 @@ async function handleDeleteDocument(cfg, id) {
   if (idx === -1) return json({ error: "文档不存在" }, 404);
 
   const doc = data.documents[idx];
-  if (doc.filePath) await deleteFileFromGitHub(cfg, doc.filePath);
+  if (doc.assetId) await deleteReleaseAsset(cfg, doc.assetId);
+  else if (doc.filePath) await deleteFileFromGitHub(cfg, doc.filePath);
 
   data.documents.splice(idx, 1);
   await saveData(cfg, data);
