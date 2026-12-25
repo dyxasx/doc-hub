@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>后台管理</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/style.css?v=20261225">
 </head>
 <body>
   <div id="navbar"></div>
@@ -102,7 +102,7 @@
     </div>
   </div>
 
-  <script src="/js/app.js"></script>
+  <script src="/js/app.js?v=20261225"></script>
   <script>
     // 进入后台前必须通过服务端校验（未登录/令牌失效会被重定向到登录页）
     Auth.requireLogin().then(function (ok) {
@@ -144,16 +144,21 @@
       try {
         const data = await api(url);
         document.getElementById("docTableBody").innerHTML = data.documents.map(function(doc) {
-          return "<tr>" +
-            '<td><a href="/view.html?id=' + doc.id + '" style="color:var(--primary);text-decoration:none;font-weight:500;">' + doc.title + '</a>' +
+          return '<tr data-filename="' + escapeHtml(doc.filename || doc.title || "") + '">' +
+            '<td><span style="font-weight:500;">' + doc.title + '</span>' +
             (doc.description ? '<br><span style="font-size:12px;color:var(--text-light);">' + doc.description + '</span>' : '') + "</td>" +
             "<td>" + (doc.category ? '<i class="fa-solid ' + doc.category.icon + '"></i> ' + doc.category.name : "-") + "</td>" +
             "<td>" + doc.fileSizeFormatted + "</td>" +
             "<td>" + (doc.downloadCount || 0) + "</td>" +
             "<td>" + formatDate(doc.uploadTime) + "</td>" +
-            '<td><button class="btn btn-danger btn-sm" onclick="deleteDoc(\'' + doc.id + '\',\'' + doc.title.replace(/'/g, "") + '\')"><i class="fa-solid fa-trash"></i></button></td>' +
+            '<td><div class="row-actions">' +
+              '<a class="btn btn-primary btn-sm" href="/view.html?id=' + encodeURIComponent(doc.id) + '" title="在线预览"><i class="fa-solid fa-eye"></i> <span data-i18n="btn_preview">预览</span></a>' +
+              '<button class="btn btn-outline btn-sm" type="button" onclick="downloadDocument(\'' + doc.id + '\', this)" title="下载"><i class="fa-solid fa-download"></i> <span data-i18n="btn_download">下载</span></button>' +
+              '<button class="btn btn-danger btn-sm" onclick="deleteDoc(\'' + doc.id + '\',\'' + doc.title.replace(/'/g, "") + '\')" title="删除"><i class="fa-solid fa-trash"></i></button>' +
+            '</div></td>' +
           "</tr>";
         }).join("");
+        applyI18n();
         renderPagination(data.page, data.totalPages, data.total);
       } catch(e) { showToast(t("load_failed") + ": " + e.message, "error"); }
     }

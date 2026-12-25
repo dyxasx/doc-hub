@@ -201,7 +201,9 @@ body {
   overflow: hidden;
   box-shadow: var(--shadow);
   transition: transform 0.2s, box-shadow 0.2s;
-  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  cursor: default;
 }
 
 .doc-card:hover {
@@ -266,6 +268,36 @@ body {
   padding: 2px 10px;
   border-radius: 12px;
   font-size: 12px;
+}
+
+.doc-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+/* 首页卡片操作区：在线预览 / 下载 由用户自行选择 */
+.doc-card-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 20px 16px;
+}
+
+.doc-action-btn {
+  flex: 1;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* 后台表格操作按钮组 */
+.row-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.row-actions .btn {
+  white-space: nowrap;
 }
 
 /* 分页 */

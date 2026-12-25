@@ -107,6 +107,8 @@ const I18N = {
       no_preview: "此文件类型不支持在线预览",
       btn_download_file: "下载文件",
       btn_download: "下载",
+      btn_preview: "在线预览",
+      download_started: "已开始下载",
       btn_back: "返回",
       times_unit: "次",
       btn_back_home: "返回首页",
@@ -228,6 +230,8 @@ const I18N = {
       no_preview: "This file type does not support online preview",
       btn_download_file: "Download File",
       btn_download: "Download",
+      btn_preview: "Preview",
+      download_started: "Download started",
       btn_back: "Back",
       times_unit: "times",
       btn_back_home: "Back to Home",
@@ -349,6 +353,8 @@ const I18N = {
       no_preview: "Dieser Dateityp kann nicht online angezeigt werden",
       btn_download_file: "Datei herunterladen",
       btn_download: "Herunterladen",
+      btn_preview: "Vorschau",
+      download_started: "Download gestartet",
       btn_back: "Zurück",
       times_unit: "mal",
       btn_back_home: "Zur Startseite",
@@ -552,6 +558,33 @@ function formatDate(ts) {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit"
   });
+}
+
+function escapeHtml(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+// 用户主动点击“下载”按钮：直接交给浏览器下载管理器（同源流式传输，支持大文件，不占页面内存）
+function downloadDocument(id, triggerEl) {
+  if (!id) return;
+  var filename = "";
+  try {
+    var holder = triggerEl && triggerEl.closest ? triggerEl.closest("[data-filename]") : null;
+    if (holder) filename = holder.getAttribute("data-filename") || "";
+  } catch (_) { /* ignore */ }
+  var a = document.createElement("a");
+  a.href = "/api/documents/" + encodeURIComponent(id) + "/file?download=1";
+  if (filename) a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function() { a.remove(); }, 1000);
+  showToast(t("download_started") + (filename ? "：" + filename : ""));
 }
 
 // ========== 导航栏 ==========

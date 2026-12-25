@@ -641,10 +641,13 @@ async function handleDownloadFile(cfg, id, request) {
   if (!doc) return json({ error: "文档不存在" }, 404);
 
   // 支持 HTTP Range（206），让在线预览可按页按需加载，大文件无需等整份下载完
+  // 带 ?download=1 时按附件下载返回，确保手机浏览器/内置浏览器也会保存为文件
   const rangeHeader = request ? request.headers.get("Range") : null;
+  let wantsDownload = false;
+  try { wantsDownload = !!request && new URL(request.url).searchParams.get("download") === "1"; } catch (_) { /* ignore */ }
   const headers = {
     "Content-Type": doc.mimeType || "application/octet-stream",
-    "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,
+    "Content-Disposition": `${wantsDownload ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,
     "Accept-Ranges": "bytes",
     ...CORS_HEADERS,
   };
