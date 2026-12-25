@@ -630,3 +630,8 @@ tr:hover td {
   .stats-grid { grid-template-columns: 1fr; }
   .doc-card-header { padding: 14px; }
 }
+
+/* 鉴权未通过前隐藏受保护页面内容，避免未登录时闪现后台界面 */
+html.auth-pending body { visibility: hidden; }
+
+/* 在线预览页（PDF.js 渲染）独立样式，见 css/viewer.css */

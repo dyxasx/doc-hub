@@ -10,7 +10,7 @@
 
 - **H5 前台**：文档搜索、分类筛选、在线预览（PDF / 图片 / 文本）、文件下载、中/英/德多语言
 - **后台管理**：上传文档（支持图片自动压缩）、删除文档、分类管理、统计面板、修改密码
-- **登录认证**：管理员登录保护后台与写入接口
+- **登录认证**：管理员账号密码登录（HMAC 签名令牌 + 12 小时有效期 + 服务端逐次校验）保护后台与写入接口；关闭页面即退出
 - **响应式**：手机 / 平板 / 桌面自适应
 
 ## 技术架构
@@ -33,13 +33,13 @@
 
 | 变量名 | 值 | 必填 |
 |--------|----|------|
-| `GITHUB_TOKEN` | GitHub PAT（Classic，勾选 `repo`） | 写入/统计/登录后操作必填；不配则仅匿名只读 |
+| `GITHUB_TOKEN` | GitHub PAT（Classic，勾选 `repo`） | 写入/统计/登录后操作必填；不配则仅匿名只读。同时作为登录令牌 HMAC 签名的服务端密钥材料（不会下发到前端） |
 | `GITHUB_OWNER` | `dyxasx` | 可选（默认 `dyxasx`） |
 | `GITHUB_REPO` | `doc-hub` | 可选（默认 `doc-hub`） |
 | `GITHUB_BRANCH` | `main` | 可选（默认 `main`） |
 
 3. 推送 `main` 后等待 Pages 自动部署；访问 `https://doc-hub-eae.pages.dev/api/health` 应返回 `ok: true` 且 `token: "set"`。
-4. 管理员入口：`/login.html`（账号密码以 `data/store.json` 的 `admin` 为准）。
+4. 管理员入口：`/login.html`；首次/重置后的默认账号为 `admin`，密码 `admin123`（SHA-256 哈希存于 `data/store.json` 的 `admin.password`），登录后请立即到后台「修改密码」。
 
 ## 目录结构
 
@@ -53,12 +53,15 @@ doc-hub/
 │   └── files/                  # 文档原文件
 ├── public/                     # 静态前端（构建到 dist/）
 │   ├── index.html              # 首页：搜索 / 分类 / 文档列表
-│   ├── view.html               # 文档预览与下载
+│   ├── view.html               # 在线预览页（PDF.js 渲染 PDF，支持图片/文本）
 │   ├── login.html              # 管理员登录
 │   ├── admin.html              # 后台管理
 │   ├── upload.html             # 上传文档
-│   ├── css/style.css
-│   └── js/app.js
+│   ├── css/style.css           # 站点样式
+│   ├── css/viewer.css          # 预览页样式（viewer-base.css 为其基础变量/组件）
+│   ├── js/app.js               # 公共脚本：多语言、API、Auth 会话管理
+│   ├── js/viewer.js            # 预览页脚本（PDF.js 分页/缩放、图片/文本、下载）
+│   └── vendor/pdfjs/           # 本地内置 PDF.js（含 cmaps 与标准字体，离线可用）
 ├── scripts/build.js            # 复制 public/ → dist/
 ├── package.json
 └── .env.example
@@ -77,15 +80,17 @@ doc-hub/
 | GET | `/api/categories` | 分类列表 | 公开 |
 | POST | `/api/categories` | 添加分类 | 需登录 |
 | DELETE | `/api/categories/:id` | 删除分类 | 需登录 |
-| POST | `/api/login` | 管理员登录 | 公开 |
-| POST | `/api/password` | 修改密码 | 需登录 |
+| POST | `/api/login` | 管理员登录（返回 HMAC 签名令牌） | 公开 |
+| GET | `/api/me` | 校验当前登录令牌是否有效 | 需登录 |
+| POST | `/api/password` | 修改密码（改密后所有旧令牌失效） | 需登录 |
 | GET | `/api/stats` | 统计数据 | 需登录 |
 | GET | `/api/health` | 健康检查 | 公开 |
 
 ## 使用说明
 
-- **前台**：打开首页搜索或按分类筛选，点击文档卡片进入预览页；PDF / 图片 / 文本可在线预览，其余格式直接下载。
-- **后台**：访问 `/login.html` 登录 → 管理页查看统计、管理文档与分类、修改密码；点「上传文档」选择文件并填写信息。
+- **前台**：打开首页搜索或按分类筛选，点击文档卡片进入预览页；PDF 用内置 PDF.js 逐页渲染（支持缩放、页码、进度条，微信内置浏览器也能看），图片与文本直接预览，其余格式（xlsx / docx 等）提供下载。
+- **后台**：访问 `/login.html` 登录 → 管理页查看统计、管理文档与分类、修改密码；点「上传文档」选择文件并填写信息。未登录或令牌失效时访问 `/admin`、`/upload` 会被服务端校验拦截并跳回登录页。
+- **登录态**：令牌存于 `sessionStorage`（关闭标签页即退出），由服务端用环境变量密钥 + 当前密码哈希做 HMAC-SHA256 签名并校验，有效期 12 小时；修改密码后旧令牌全部失效，需重新登录。
 - **数据位置**：元信息在 `data/store.json`，历史文件在 `data/files/`，新上传文件在 GitHub Releases 的 `doc-files-storage` 发布附件中（删除文档时对应附件一并删除），均可直接在 GitHub 查看。
 
 ## 限制说明
@@ -100,7 +105,13 @@ doc-hub/
 > 在 Cloudflare Pages 项目 → 设置 → 环境变量（Production）添加 `GITHUB_TOKEN` 后重新部署即可；未配置时公开只读接口仍可匿名访问。
 
 **Q：忘记管理员密码怎么办？**
-> 在 GitHub 仓库编辑 `data/store.json` 的 `admin.password`（SHA-256 十六进制哈希），或改回默认值后登录再修改。
+> 在 GitHub 仓库编辑 `data/store.json`，把 `admin.password` 改回 `240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9`（即 `admin123` 的 SHA-256），等待 Pages 重新部署后用 `admin / admin123` 登录，再立刻到后台修改密码。
+
+**Q：为什么以前不用输密码就能进后台？**
+> 旧版本前端只看 `localStorage` 里是否存在 `doc_token`，而后端仅做 base64 解码、不验签，导致旧工具遗留的令牌或伪造令牌都能直接进后台。现已改为：前端必须通过 `/api/me` 校验，后端对令牌做 HMAC-SHA256 验签并校验有效期与账号，同时清除了 `localStorage` 里的旧令牌。
+
+**Q：在线预览支持哪些格式？**
+> PDF（PDF.js 渲染，含中文字体映射，不依赖浏览器插件）、常见图片（png/jpg/gif/webp/bmp/svg）、文本类（txt/md/csv/json/log/xml）。Office 文档（xlsx/docx/pptx）与压缩包提供下载按钮。
 
 **Q：数据存在哪？**
 > 元信息在仓库 `data/store.json`，历史文件在 `data/files/`，新上传文件存本仓库 Releases 的 `doc-files-storage` 附件；与原库 `doc-query-system` 完全独立。请勿手动删除该 Release。

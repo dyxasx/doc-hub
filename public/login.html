@@ -38,21 +38,23 @@
     document.getElementById("navbar").innerHTML = renderNavbar();
     applyI18n();
     document.title = t("login_title");
-    if (Auth.isLoggedIn()) location.href = "/admin.html";
+    // 只有服务端校验通过的有效会话才直接进后台（旧版遗留/过期/伪造令牌一律无效）
+    Auth.verify().then(function(ok) { if (ok) location.replace("/admin.html"); });
 
     async function doLogin(e) {
       e.preventDefault();
-      const username = document.getElementById("username").value;
+      const username = document.getElementById("username").value.trim();
       const password = document.getElementById("password").value;
       try {
         const data = await api("/login", {
           method: "POST",
           body: JSON.stringify({ username, password }),
         });
+        Auth.clear();
         Auth.setToken(data.token);
         Auth.setUsername(data.username);
         showToast(t("login_success"));
-        setTimeout(function() { location.href = "/admin.html"; }, 500);
+        setTimeout(function() { location.replace("/admin.html"); }, 400);
       } catch(err) {
         showToast(err.message, "error");
       }

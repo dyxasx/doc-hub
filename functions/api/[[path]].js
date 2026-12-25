@@ -73,17 +73,66 @@ async function hashPassword(password) {
   return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function makeToken(username) {
-  const payload = JSON.stringify({ username, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 });
-  return btoa(payload).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// ========== 会话令牌 ==========
+// HMAC-SHA256 签名令牌：密钥由服务端密钥（环境变量 GITHUB_TOKEN，不随仓库公开）
+// 与当前管理员密码哈希共同派生。效果：
+//   1) 未签名/伪造的 base64 令牌全部失效；
+//   2) 修改管理员密码后，旧令牌自动全部失效（需重新登录）；
+//   3) 不再信任仓库里公开的 data/store.json 作为签名密钥。
+
+const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 登录有效期 12 小时
+
+function bytesToB64url(bytes) {
+  return bytesToB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function verifyToken(authHeader) {
+function bytesFromB64url(str) {
+  const s = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = s.length % 4 ? "=".repeat(4 - (s.length % 4)) : "";
+  const bin = atob(s + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function getSessionKey(cfg, adminHash) {
+  const material = `doc-hub-session-v2|${cfg.GH_TOKEN || "no-token"}|${adminHash || ""}`;
+  const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+
+async function makeToken(cfg, data, username) {
+  const admin = (data && data.admin) || {};
+  const now = Date.now();
+  const payload = {
+    u: username,
+    iat: now,
+    exp: now + TOKEN_TTL_MS,
+    r: bytesToB64url(crypto.getRandomValues(new Uint8Array(9))),
+  };
+  const body = bytesToB64url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await getSessionKey(cfg, admin.password || "");
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return `${body}.${bytesToB64url(new Uint8Array(sig))}`;
+}
+
+async function verifyToken(cfg, authHeader) {
   if (!authHeader) return null;
-  const token = authHeader.replace("Bearer ", "");
+  const token = String(authHeader).replace(/^Bearer\s+/i, "").trim();
+  const dot = token.indexOf(".");
+  if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
+  const body = token.slice(0, dot);
+  const sigStr = token.slice(dot + 1);
   try {
-    const payload = JSON.parse(atob(token.replace(/-/g, "+").replace(/_/g, "/")));
-    if (payload.exp && payload.exp < Date.now()) return null;
+    const data = await loadData(cfg);
+    const admin = data.admin || {};
+    const key = await getSessionKey(cfg, admin.password || "");
+    const sig = bytesFromB64url(sigStr);
+    const ok = await crypto.subtle.verify("HMAC", key, sig, new TextEncoder().encode(body));
+    if (!ok) return null;
+    const payload = JSON.parse(new TextDecoder().decode(bytesFromB64url(body)));
+    if (!payload || !payload.u || payload.u !== admin.username) return null;
+    if (!payload.exp || typeof payload.exp !== "number" || payload.exp < Date.now()) return null;
     return payload;
   } catch {
     return null;
@@ -397,7 +446,7 @@ export async function onRequest(context) {
     try { body = await request.json(); } catch { /* 非 JSON */ }
   }
 
-  const authPayload = verifyToken(request.headers.get("Authorization"));
+  const authPayload = await verifyToken(cfg, request.headers.get("Authorization"));
 
   try {
     // GET /api/documents 或 /api
@@ -440,6 +489,11 @@ export async function onRequest(context) {
     if (method === "DELETE" && segments[0] === "categories" && segments[1]) {
       if (!authPayload) return json({ error: "未登录" }, 401);
       return await handleDeleteCategory(cfg, segments[1]);
+    }
+    // GET /api/me（校验当前登录态是否仍然有效）
+    if (method === "GET" && segments[0] === "me") {
+      if (!authPayload) return json({ error: "未登录" }, 401);
+      return json({ ok: true, username: authPayload.u, exp: authPayload.exp });
     }
     // POST /api/login
     if (method === "POST" && segments[0] === "login") {
@@ -485,7 +539,7 @@ async function handleLogin(cfg, body) {
   if (!admin.username || username !== admin.username || admin.password !== hash) {
     return json({ error: "用户名或密码错误" }, 401);
   }
-  return json({ token: makeToken(username), username });
+  return json({ token: await makeToken(cfg, data, username), username });
 }
 
 async function handleChangePassword(cfg, body) {
@@ -558,7 +612,7 @@ async function handleGetDocument(cfg, id) {
     categoryId: doc.categoryId, filename: doc.filename, filetype: doc.filetype,
     mimeType: doc.mimeType, fileSize: doc.fileSize,
     downloadCount: doc.downloadCount, uploadTime: doc.uploadTime,
-    hasFile: !!(doc.filePath || doc.fileData),
+    hasFile: !!(doc.assetId || doc.filePath || doc.fileData),
     category: cat,
     fileSizeFormatted: formatSize(doc.fileSize),
     fileIcon: getFileIcon(doc.filetype),

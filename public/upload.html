@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="auth-pending">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -65,10 +65,15 @@
 
   <script src="/js/app.js"></script>
   <script>
-    if (!Auth.isLoggedIn()) { location.href = "/login.html"; }
-    document.getElementById("navbar").innerHTML = renderNavbar("admin");
-    applyI18n();
-    document.title = t("page_title_upload");
+    // 进入页面前必须通过服务端校验（未登录/令牌失效会被重定向到登录页）
+    Auth.requireLogin().then(function (ok) {
+      if (!ok) return;
+      document.getElementById("navbar").innerHTML = renderNavbar("admin");
+      applyI18n();
+      document.title = t("page_title_upload");
+      renderQueue();
+      loadCategories();
+    });
 
     // 队列项: { file, title, status: pending|uploading|success|failed, error }
     let queue = [];
@@ -369,8 +374,7 @@
       renderQueue();
     };
 
-    renderQueue();
-    loadCategories();
+    // 初始化由上方 Auth.requireLogin() 校验通过后触发
   </script>
 </body>
 </html>

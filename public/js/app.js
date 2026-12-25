@@ -29,7 +29,7 @@ const I18N = {
       username_ph: "请输入用户名",
       password_ph: "请输入密码",
       login_btn: "登录",
-      default_account: "默认账号: admin / admin123",
+      default_account: "仅限管理员登录",
       login_success: "登录成功",
 
       // 管理页
@@ -153,7 +153,7 @@ const I18N = {
       username_ph: "Enter username",
       password_ph: "Enter password",
       login_btn: "Log in",
-      default_account: "Default: admin / admin123",
+      default_account: "Administrators only",
       login_success: "Logged in successfully",
 
       page_title_admin: "Admin Panel",
@@ -274,7 +274,7 @@ const I18N = {
       username_ph: "Benutzername eingeben",
       password_ph: "Passwort eingeben",
       login_btn: "Anmelden",
-      default_account: "Standard: admin / admin123",
+      default_account: "Nur für Administratoren",
       login_success: "Anmeldung erfolgreich",
 
       page_title_admin: "Verwaltung",
@@ -435,18 +435,71 @@ function switchLang(lang) {
 const API_BASE = "/api";
 
 // Token 管理
+// 会话令牌存放在 sessionStorage：关闭标签页/浏览器即自动退出，不再长期占用 localStorage；
+// 同时页面加载时必须向服务端 /api/me 校验签名与有效期，旧版遗留的未签名 token 一律失效。
 const Auth = {
-  getToken() { return localStorage.getItem("doc_token"); },
-  setToken(token) { localStorage.setItem("doc_token", token); },
-  getUsername() { return localStorage.getItem("doc_username"); },
-  setUsername(name) { localStorage.setItem("doc_username", name); },
+  TOKEN_KEY: "doc_token",
+  USER_KEY: "doc_username",
+  LEGACY_TOKEN_KEY: "doc_token",
+  LEGACY_USER_KEY: "doc_username",
+
+  getToken() { return sessionStorage.getItem(this.TOKEN_KEY) || ""; },
+  setToken(token) { sessionStorage.setItem(this.TOKEN_KEY, token); },
+  getUsername() { return sessionStorage.getItem(this.USER_KEY) || ""; },
+  setUsername(name) { sessionStorage.setItem(this.USER_KEY, name); },
+
+  // 清理会话令牌 + 旧版本遗留在 localStorage 里的令牌（避免旧令牌绕过登录页）
+  clear() {
+    try { sessionStorage.removeItem(this.TOKEN_KEY); sessionStorage.removeItem(this.USER_KEY); } catch (_) { /* ignore */ }
+    try {
+      localStorage.removeItem(this.LEGACY_TOKEN_KEY);
+      localStorage.removeItem(this.LEGACY_USER_KEY);
+    } catch (_) { /* ignore */ }
+  },
+
   isLoggedIn() { return !!this.getToken(); },
+
+  // 向服务端验证令牌（签名、有效期、账号是否匹配）
+  async verify() {
+    const token = this.getToken();
+    if (!token) return false;
+    try {
+      const res = await fetch(API_BASE + "/me", {
+        method: "GET",
+        headers: { "Authorization": "Bearer " + token },
+        cache: "no-store",
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      return !!(data && data.ok);
+    } catch (_) {
+      return false;
+    }
+  },
+
+  // 受保护页面入口：未通过校验则清掉令牌并跳转登录页
+  async requireLogin() {
+    const ok = await this.verify();
+    if (!ok) {
+      this.clear();
+      location.replace("/login.html");
+      return false;
+    }
+    document.documentElement.classList.remove("auth-pending");
+    return true;
+  },
+
   logout() {
-    localStorage.removeItem("doc_token");
-    localStorage.removeItem("doc_username");
-    window.location.href = "/login.html";
+    this.clear();
+    location.replace("/login.html");
   },
 };
+
+// 清理旧版本（静态文档工具）遗留在 localStorage 的令牌，必须重新用账号密码登录
+try {
+  localStorage.removeItem(Auth.LEGACY_TOKEN_KEY);
+  localStorage.removeItem(Auth.LEGACY_USER_KEY);
+} catch (_) { /* ignore */ }
 
 // API 请求
 async function api(path, options = {}) {
@@ -456,6 +509,13 @@ async function api(path, options = {}) {
 
   const res = await fetch(API_BASE + path, { ...options, headers });
   const data = await res.json();
+
+  // 令牌失效（过期 / 已改密码 / 伪造）：清除本地会话并回到登录页
+  if (res.status === 401 && token && path !== "/login") {
+    Auth.clear();
+    location.replace("/login.html");
+    throw new Error((data && data.error) || "登录已失效，请重新登录");
+  }
 
   if (!res.ok) {
     throw new Error(data.error || "Request failed (" + res.status + ")");
