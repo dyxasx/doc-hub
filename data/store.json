@@ -173,6 +173,19 @@
       "filePath": "data/files/doc-1797651478746-1eobwv-HCD中文版操作维修说明书说明书.pdf",
       "downloadCount": 0,
       "uploadTime": 1797651481838
+    },
+    {
+      "id": "doc-1798181332564-sigmru",
+      "title": "12.11送一分厂车载充电机",
+      "description": "",
+      "categoryId": null,
+      "filename": "12.11送一分厂车载充电机.xlsx",
+      "filetype": "xlsx",
+      "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "fileSize": 14112,
+      "filePath": "data/files/doc-1798181332564-sigmru-12.11送一分厂车载充电机.xlsx",
+      "downloadCount": 0,
+      "uploadTime": 1798181334692
     }
   ],
   "initialized": true
