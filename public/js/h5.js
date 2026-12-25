@@ -150,43 +150,139 @@
     });
   }
 
-  /** 多镜像逐个尝试，成功后以 Blob 形式保存为指定文件名 */
+  /* ---------------- 文件下载：并发镜像 + 实时进度 ---------------- */
+
+  function withTimeout(promise, ms, message) {
+    let timer;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  function fetchWithTimeout(src, ms) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    return fetch(src.url, { headers: src.headers, signal: ctrl.signal })
+      .then(resp => { clearTimeout(timer); return resp; })
+      .catch(err => { clearTimeout(timer); throw err; });
+  }
+
+  /** 多个 CDN 镜像同时请求，取最先返回 200 响应头的那个，其余立即取消 */
+  function raceMirrors(sources, timeoutMs) {
+    if (!sources.length) return Promise.reject(new Error('无可用下载源'));
+    return new Promise((resolve, reject) => {
+      let pending = sources.length;
+      let settled = false;
+      let lastErr = '网络异常';
+      const ctrls = sources.map(() => new AbortController());
+      const timers = [];
+      sources.forEach((src, i) => {
+        timers[i] = setTimeout(() => ctrls[i].abort(), timeoutMs);
+        fetch(src.url, { headers: src.headers, signal: ctrls[i].signal })
+          .then(resp => {
+            clearTimeout(timers[i]);
+            if (settled) { try { ctrls[i].abort(); } catch (_) {} return; }
+            if (!resp.ok) {
+              lastErr = 'HTTP ' + resp.status;
+              if (--pending === 0) { settled = true; reject(new Error(lastErr)); }
+              return;
+            }
+            settled = true;
+            timers.forEach(t => clearTimeout(t));
+            ctrls.forEach((c, j) => { if (j !== i) { try { c.abort(); } catch (_) {} } });
+            resolve(resp);
+          })
+          .catch(err => {
+            clearTimeout(timers[i]);
+            if (settled) return;
+            lastErr = err && err.name === 'AbortError' ? '连接超时' : ((err && err.message) || '网络异常');
+            if (--pending === 0) { settled = true; reject(new Error(lastErr)); }
+          });
+      });
+    });
+  }
+
+  /** 流式读取响应体，边读边回调进度；超过 idleMs 没收到数据视为读取超时 */
+  async function readBlobWithProgress(resp, onProgress) {
+    const total = Number(resp.headers.get('content-length')) || 0;
+    const type = resp.headers.get('content-type') || 'application/octet-stream';
+    if (!resp.body || typeof resp.body.getReader !== 'function') return resp.blob();
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await withTimeout(reader.read(), 30000, '读取超时');
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      if (onProgress) onProgress(received, total);
+    }
+    return new Blob(chunks, { type });
+  }
+
+  function saveBlob(blob, fileName) {
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+  }
+
+  /** 下载文档：CDN 镜像并发竞速，失败再用 GitHub API raw 兜底；按钮实时显示连接秒数与进度 */
   async function downloadDoc(doc, btn) {
     if (!doc) return;
+    if (btn && btn.dataset.busy === '1') return;
     const fileName = doc.fileName || doc.title || 'document';
     const sources = cfg.getDownloadSources(doc.path);
-    if (btn) { btn.disabled = true; btn.dataset.origin = btn.textContent; btn.textContent = '准备中…'; }
-    U.toast('正在准备下载：' + doc.title + '…');
+    const mirrors = sources.filter(s => !/\/contents\//.test(s.url));
+    const apiSources = sources.filter(s => /\/contents\//.test(s.url));
+    const original = btn ? (btn.dataset.origin || (btn.dataset.origin = btn.textContent.trim())) : '';
+    const startedAt = Date.now();
+    let received = 0, total = 0;
+
+    const render = () => {
+      if (!btn) return;
+      const secs = Math.floor((Date.now() - startedAt) / 1000);
+      if (total > 0) btn.textContent = `下载中 ${Math.min(99, Math.round(received / total * 100))}%`;
+      else if (received > 0) btn.textContent = `下载中 ${(received / 1048576).toFixed(1)} MB`;
+      else btn.textContent = secs >= 1 ? `连接中 ${secs}s…` : '连接中…';
+    };
+    const onProgress = (got, len) => { received = got; if (len) total = len; render(); };
+
+    if (btn) { btn.dataset.busy = '1'; btn.disabled = true; render(); }
+    const ticker = setInterval(render, 1000);
     let lastErr = '网络异常';
     try {
-      for (const src of sources) {
-        let timer;
+      let blob = null;
+      try {
+        const resp = await raceMirrors(mirrors, 15000);
+        blob = await readBlobWithProgress(resp, onProgress);
+      } catch (e) { lastErr = (e && e.message) || lastErr; }
+
+      for (let i = 0; (!blob || !blob.size) && i < apiSources.length; i++) {
+        received = 0; total = 0; render();
         try {
-          const controller = new AbortController();
-          timer = setTimeout(() => controller.abort(), 25000);
-          const resp = await fetch(src.url, { cache: 'no-store', headers: src.headers, signal: controller.signal });
-          clearTimeout(timer); timer = null;
+          const resp = await fetchWithTimeout(apiSources[i], 20000);
           if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          const blob = await resp.blob();
-          if (!blob || !blob.size) throw new Error('文件内容为空');
-          const objUrl = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = objUrl;
-          a.download = fileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
-          U.toast('下载已开始：' + fileName, 'success');
-          return;
+          blob = await readBlobWithProgress(resp, onProgress);
         } catch (e) {
-          if (timer) clearTimeout(timer);
-          lastErr = e.name === 'AbortError' ? '连接超时' : (e.message || '网络异常');
+          lastErr = e && e.name === 'AbortError' ? '连接超时' : ((e && e.message) || lastErr);
         }
       }
-      U.toast(`下载失败（${lastErr}），可在「查看详情」中复制链接手动打开`, 'error');
+      if (!blob || !blob.size) throw new Error(lastErr);
+      saveBlob(blob, fileName);
+      U.toast('下载已开始：' + fileName, 'success');
+    } catch (e) {
+      U.toast(`下载失败（${(e && e.message) || lastErr}），可在「查看详情」里复制链接手动打开`, 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.origin || '下载文档'; }
+      clearInterval(ticker);
+      if (btn) {
+        btn.disabled = false;
+        btn.dataset.busy = '';
+        btn.textContent = original || '下载文档';
+      }
     }
   }
 
