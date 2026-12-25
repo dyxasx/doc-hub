@@ -3,13 +3,7 @@
     "username": "admin",
     "password": "1894539823d72bf5a53c7ee24bffe91027be755fd094e974e808664e8b21f77a"
   },
-  "categories": [
-    {
-      "id": "cat-1787531745791",
-      "name": "HCZ",
-      "icon": "fa-folder"
-    }
-  ],
+  "categories": [],
   "documents": [
     {
       "id": "doc-1798185077044-78x42e",
