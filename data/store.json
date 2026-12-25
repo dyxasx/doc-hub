@@ -18,20 +18,6 @@
       "assetUrl": "https://github.com/dyxasx/doc-hub/releases/download/doc-files-storage/doc-1798185077044-78x42e-._.LOGO__202612._._1_.pdf",
       "downloadCount": 0,
       "uploadTime": 1798185090933
-    },
-    {
-      "id": "doc-1798188262467-ei19mg",
-      "title": "预览测试-HCB中文说明书",
-      "description": "临时预览测试，验证后自动删除",
-      "categoryId": null,
-      "filename": "预览测试_HCB中文三相电充电机操作维修说明书.pdf",
-      "filetype": "pdf",
-      "mimeType": "application/pdf",
-      "fileSize": 1137535,
-      "assetId": 939548322,
-      "assetUrl": "https://github.com/dyxasx/doc-hub/releases/download/doc-files-storage/doc-1798188262467-ei19mg-._HCB.pdf",
-      "downloadCount": 0,
-      "uploadTime": 1798188263827
     }
   ],
   "initialized": true
