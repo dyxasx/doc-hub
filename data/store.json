@@ -186,6 +186,20 @@
       "filePath": "data/files/doc-1798181332564-sigmru-12.11送一分厂车载充电机.xlsx",
       "downloadCount": 0,
       "uploadTime": 1798181334692
+    },
+    {
+      "id": "doc-1798184028658-jcsqa9",
+      "title": "__autotest__",
+      "description": "临时测试，会自动删除",
+      "categoryId": null,
+      "filename": "__autotest_56mb_1798183943429.bin",
+      "filetype": "bin",
+      "mimeType": "application/octet-stream",
+      "fileSize": 58720256,
+      "assetId": 939251103,
+      "assetUrl": "https://github.com/dyxasx/doc-hub/releases/download/doc-files-storage/doc-1798184028658-jcsqa9-__autotest_56mb_1798183943429.bin",
+      "downloadCount": 0,
+      "uploadTime": 1798184034232
     }
   ],
   "initialized": true
