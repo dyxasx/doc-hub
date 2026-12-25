@@ -3,6 +3,8 @@
   const cfg = window.DOC_HUB_CONFIG;
   const U = window.DocHubUtils;
   const $ = U.$;
+  // 微信 / QQ 等内置浏览器：无法直接跳出到系统浏览器，给明确引导
+  const IN_APP = /MicroMessenger|QQ\/|DingTalk|Weibo/i.test(navigator.userAgent);
 
   const state = {
     docs: [],
@@ -121,11 +123,12 @@
     $('#status').hidden = true;
     $('#list').innerHTML = arr.map((d, i) => {
       const meta = U.fileMeta(d.ext || U.extOf(d.fileName));
+      const url = cfg.getDownloadUrl(d.path);
       return `<article class="doc-card">
         <div class="doc-top">
           <span class="badge-type ${meta.cls}">${meta.label}</span>
           <div class="doc-main">
-            <h2 class="doc-title">${U.escapeHtml(d.title)}</h2>
+            <h2 class="doc-title"><a class="doc-title-link" href="${U.escapeHtml(url)}" target="_blank" rel="noopener">${U.escapeHtml(d.title)}</a></h2>
             ${d.description ? `<p class="doc-desc">${U.escapeHtml(d.description)}</p>` : ''}
             <div class="doc-meta">
               <span class="tag-cat">${U.escapeHtml(catName(d.categoryId))}</span>
@@ -136,6 +139,7 @@
         </div>
         <div class="doc-actions">
           <button class="btn btn-ghost" data-detail="${i}">查看详情</button>
+          <a class="btn btn-soft" href="${U.escapeHtml(url)}" target="_blank" rel="noopener" data-open="${i}">浏览器打开</a>
           <button class="btn btn-primary" data-download="${i}">下载文档</button>
         </div>
       </article>`;
@@ -303,6 +307,7 @@
         <div class="detail-row"><span class="k">文件大小</span><span class="v">${U.formatSize(doc.size)}</span></div>
         <div class="detail-row"><span class="k">上传时间</span><span class="v">${U.formatDateTime(doc.createdAt)}</span></div>
       </div>`;
+    $('#btn-detail-open').href = cfg.getDownloadUrl(doc.path);
     $('#detail-mask').classList.add('open');
   }
 
@@ -349,6 +354,27 @@
   $('#btn-detail-download').addEventListener('click', e => {
     downloadDoc(state.currentDoc, e.currentTarget);
   });
+
+  // 顶部「在浏览器中打开本页」：新标签/新窗口打开当前页面
+  $('#btn-open-browser').addEventListener('click', () => {
+    if (IN_APP) { U.toast('请点右上角 ··· 选择「在浏览器中打开」'); return; }
+    let win = null;
+    try { win = window.open(location.href, '_blank'); } catch (_) {}
+    if (!win) U.toast('浏览器拦截了新窗口，请复制地址栏链接到新标签打开', 'error');
+  });
+
+  // 内置浏览器（微信/QQ 等）里 target=_blank 跳不出去，统一给出引导
+  if (IN_APP) {
+    const tip = $('#inapp-tip');
+    if (tip) tip.hidden = false;
+    document.addEventListener('click', e => {
+      const a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+      if (a) {
+        e.preventDefault();
+        U.toast('请点右上角 ··· 选择「在浏览器中打开」后查看或下载');
+      }
+    });
+  }
 
   loadData(true);
 })();
