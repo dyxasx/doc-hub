@@ -13,7 +13,7 @@
 │ 账号密码校验  │  单次原子提交     │ data/categories.json │   Webhook     │   build.js → dist │           │ 搜索/筛选/详情│
 │ 上传/改/删    │                 │ docs/*.pdf|docx|xlsx │               │ (仅静态页+JSON)    │           │ 下载按钮     │
 └──────────────┘                 └──────────┬───────────┘               └───────────────────┘           └──────┬───────┘
-                                            │ raw.githubusercontent.com（支持 ≤100MB）
+                                            │ jsDelivr CDN 优先 + 多镜像自动回退
                                             └──────────────────────────────────────────────────────────────► │
 ```
 
@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | 单文件大小 | 前端限制 50 MB | GitHub Git Blob / raw 上限 100 MB，50 MB 的 Base64 请求体约 67 MB，可正常提交 |
 | Cloudflare Pages 单文件上限 | **25 MiB（所有套餐）** | 因此 `scripts/build.js` **不会把 `docs/` 大文件复制到 `dist/`**，避免 Pages 上传失败 |
-| 文档下载链路 | `https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}` | 直接从 GitHub 仓库下载，绕过 Pages 25 MiB 限制；支持 50 MB 文件 |
+| 文档下载链路 | jsDelivr CDN → gcore CDN → `raw.githubusercontent.com` → GitHub API raw，逐个自动回退 | 绕过 Pages 25 MiB 限制；国内网络下 `raw.githubusercontent.com` 常超时，CDN 更稳定；前端以 Blob 保存为原文件名（jsDelivr 单文件上限 20 MB，超出自动走后续源） |
 | 提交粒度 | Git Data API 单次原子提交 | 「文件 + 清单」在一次 commit/push 完成，只触发一次 Pages 构建，不会出现数据不一致 |
 | 权限 | 账号 + 密码哈希 + 加密内嵌 PAT | 登录只需账号密码；PAT 由管理员密码派生密钥（PBKDF2 + AES-GCM）加密后写入 `config.js`，解密后仅驻留内存用于写仓库 |
 
@@ -95,7 +95,7 @@ doc-hub/
 ### 1. 创建仓库
 
 1. 登录 GitHub → **New repository**。
-2. 仓库名例如 `doc-hub`，可见性选 **Public**（H5 用户下载 `raw.githubusercontent.com` 需要公开读权限；若为私有仓库，用户端无法免鉴权下载文档）。
+2. 仓库名例如 `doc-hub`，可见性选 **Public**（H5 用户通过 CDN / GitHub 免鉴权下载文档；若为私有仓库，用户端无法直接下载）。
 3. 不要勾选初始化 README / License，保持空仓库（或初始化后覆盖内容亦可）。
 4. 默认分支建议 `main`。
 
@@ -129,7 +129,7 @@ window.DOC_HUB_CONFIG = {
   adminSalt: 'doc-hub-static-admin-v1',     // 可改成一个随机字符串，改后需重算哈希与重新加密 PAT
   maxFileSize: 50 * 1024 * 1024,
   allowedExtensions: ['pdf', 'docx', 'xlsx'],
-  downloadBaseUrl: '',             // 留空自动使用 raw.githubusercontent.com
+  downloadBaseUrl: '',             // 留空自动使用 jsDelivr CDN，并自动回退到其它镜像
   siteTitle: '文档下载中心',
   siteSubtitle: '快速检索 · 一键下载'
 };

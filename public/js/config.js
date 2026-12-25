@@ -29,8 +29,8 @@ window.DOC_HUB_CONFIG = {
   maxFileSize: 50 * 1024 * 1024, // 50 MB
   allowedExtensions: ['pdf', 'docx', 'xlsx'],
 
-  // 文档下载根地址；留空默认 https://raw.githubusercontent.com/{owner}/{repo}/{branch}
-  // 如需自定义域名/镜像（例如 jsDelivr 仅适合 <20MB 文件），可在此覆盖
+  // 文档下载根地址；留空默认使用 jsDelivr CDN，并在下载时自动回退到其它镜像
+  // 如需自定义域名/镜像，可在此覆盖（优先级最高）
   downloadBaseUrl: '',
 
   // 页面文案
@@ -43,13 +43,34 @@ window.DOC_HUB_CONFIG = {
   c.isConfigured = function () {
     return c.owner && c.repo && !/^YOUR_/.test(c.owner) && !/^YOUR_/.test(c.repo);
   };
+  c.getRawBase = function () {
+    return `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch}`;
+  };
   c.getDownloadBase = function () {
     if (c.downloadBaseUrl) return c.downloadBaseUrl.replace(/\/+$/, '');
-    return `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch}`;
+    return `https://cdn.jsdelivr.net/gh/${c.owner}/${c.repo}@${c.branch}`;
   };
   c.getDownloadUrl = function (repoPath) {
     const clean = String(repoPath || '').replace(/^\/+/, '');
     return c.getDownloadBase() + '/' + clean.split('/').map(encodeURIComponent).join('/');
+  };
+  /** 按优先级返回多个可用下载地址，供前端逐个回退 */
+  c.getDownloadSources = function (repoPath) {
+    const clean = String(repoPath || '').replace(/^\/+/, '');
+    const encoded = clean.split('/').map(encodeURIComponent).join('/');
+    const list = [];
+    const add = (url, headers) => {
+      if (url && !list.some(x => x.url === url)) list.push({ url, headers: headers || {} });
+    };
+    if (c.downloadBaseUrl) add(c.getDownloadUrl(clean));
+    add(`https://cdn.jsdelivr.net/gh/${c.owner}/${c.repo}@${c.branch}/${encoded}`);
+    add(`https://gcore.jsdelivr.net/gh/${c.owner}/${c.repo}@${c.branch}/${encoded}`);
+    add(`${c.getRawBase()}/${encoded}`);
+    add(
+      `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${encoded}?ref=${encodeURIComponent(c.branch)}`,
+      { Accept: 'application/vnd.github.raw+json' }
+    );
+    return list;
   };
   c.getGitHubBlobUrl = function (repoPath) {
     const clean = String(repoPath || '').replace(/^\/+/, '');

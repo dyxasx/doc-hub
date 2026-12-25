@@ -121,7 +121,6 @@
     $('#status').hidden = true;
     $('#list').innerHTML = arr.map((d, i) => {
       const meta = U.fileMeta(d.ext || U.extOf(d.fileName));
-      const url = cfg.getDownloadUrl(d.path);
       return `<article class="doc-card">
         <div class="doc-top">
           <span class="badge-type ${meta.cls}">${meta.label}</span>
@@ -137,7 +136,7 @@
         </div>
         <div class="doc-actions">
           <button class="btn btn-ghost" data-detail="${i}">查看详情</button>
-          <a class="btn btn-primary" href="${U.escapeHtml(url)}" download="${U.escapeHtml(d.fileName || d.title)}" data-download="${i}">下载文档</a>
+          <button class="btn btn-primary" data-download="${i}">下载文档</button>
         </div>
       </article>`;
     }).join('');
@@ -146,9 +145,49 @@
     U.$$('[data-detail]', $('#list')).forEach(btn => {
       btn.addEventListener('click', () => openDetail(arr[Number(btn.dataset.detail)]));
     });
-    U.$$('[data-download]', $('#list')).forEach(a => {
-      a.addEventListener('click', () => U.toast('开始下载：' + arr[Number(a.dataset.download)].title));
+    U.$$('[data-download]', $('#list')).forEach(btn => {
+      btn.addEventListener('click', () => downloadDoc(arr[Number(btn.dataset.download)], btn));
     });
+  }
+
+  /** 多镜像逐个尝试，成功后以 Blob 形式保存为指定文件名 */
+  async function downloadDoc(doc, btn) {
+    if (!doc) return;
+    const fileName = doc.fileName || doc.title || 'document';
+    const sources = cfg.getDownloadSources(doc.path);
+    if (btn) { btn.disabled = true; btn.dataset.origin = btn.textContent; btn.textContent = '准备中…'; }
+    U.toast('正在准备下载：' + doc.title + '…');
+    let lastErr = '网络异常';
+    try {
+      for (const src of sources) {
+        let timer;
+        try {
+          const controller = new AbortController();
+          timer = setTimeout(() => controller.abort(), 25000);
+          const resp = await fetch(src.url, { cache: 'no-store', headers: src.headers, signal: controller.signal });
+          clearTimeout(timer); timer = null;
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const blob = await resp.blob();
+          if (!blob || !blob.size) throw new Error('文件内容为空');
+          const objUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = objUrl;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+          U.toast('下载已开始：' + fileName, 'success');
+          return;
+        } catch (e) {
+          if (timer) clearTimeout(timer);
+          lastErr = e.name === 'AbortError' ? '连接超时' : (e.message || '网络异常');
+        }
+      }
+      U.toast(`下载失败（${lastErr}），可在「查看详情」中复制链接手动打开`, 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.origin || '下载文档'; }
+    }
   }
 
   function openDetail(doc) {
@@ -168,8 +207,6 @@
         <div class="detail-row"><span class="k">文件大小</span><span class="v">${U.formatSize(doc.size)}</span></div>
         <div class="detail-row"><span class="k">上传时间</span><span class="v">${U.formatDateTime(doc.createdAt)}</span></div>
       </div>`;
-    $('#btn-detail-download').href = cfg.getDownloadUrl(doc.path);
-    $('#btn-detail-download').setAttribute('download', doc.fileName || doc.title);
     $('#detail-mask').classList.add('open');
   }
 
@@ -212,6 +249,9 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#detail-mask').classList.remove('open'); });
   $('#btn-copy-link').addEventListener('click', () => {
     if (state.currentDoc) copyText(cfg.getDownloadUrl(state.currentDoc.path));
+  });
+  $('#btn-detail-download').addEventListener('click', e => {
+    downloadDoc(state.currentDoc, e.currentTarget);
   });
 
   loadData(true);
