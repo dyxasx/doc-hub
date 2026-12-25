@@ -381,7 +381,8 @@ async function deleteFileFromGitHub(cfg, filePath) {
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-file-size, x-doc-filename, x-doc-title, x-doc-description, x-doc-category, x-doc-mime",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, Range, x-file-size, x-doc-filename, x-doc-title, x-doc-description, x-doc-category, x-doc-mime",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
 };
 
 function json(data, status = 200) {
@@ -459,7 +460,7 @@ export async function onRequest(context) {
     }
     // GET /api/documents/:id/file
     if (method === "GET" && segments[0] === "documents" && segments[2] === "file") {
-      return await handleDownloadFile(cfg, segments[1]);
+      return await handleDownloadFile(cfg, segments[1], request);
     }
     // POST /api/documents/raw（二进制流式上传，避免 base64 JSON 撑爆 Worker 128MB 内存）
     if (method === "POST" && segments[0] === "documents" && segments[1] === "raw") {
@@ -622,30 +623,51 @@ async function handleGetDocument(cfg, id) {
   });
 }
 
-async function handleDownloadFile(cfg, id) {
+function fileResponseFromUpstream(res, headers) {
+  const status = res.status === 206 ? 206 : 200;
+  const out = { ...headers, "Accept-Ranges": "bytes" };
+  if (status === 206) {
+    const cr = res.headers.get("Content-Range");
+    const cl = res.headers.get("Content-Length");
+    if (cr) out["Content-Range"] = cr;
+    if (cl) out["Content-Length"] = cl;
+  }
+  return new Response(res.body, { status, headers: out });
+}
+
+async function handleDownloadFile(cfg, id, request) {
   const data = await loadData(cfg);
   const doc = (data.documents || []).find(d => d.id === id);
   if (!doc) return json({ error: "文档不存在" }, 404);
 
+  // 支持 HTTP Range（206），让在线预览可按页按需加载，大文件无需等整份下载完
+  const rangeHeader = request ? request.headers.get("Range") : null;
   const headers = {
     "Content-Type": doc.mimeType || "application/octet-stream",
     "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(doc.filename)}`,
+    "Accept-Ranges": "bytes",
     ...CORS_HEADERS,
   };
 
   // 新版上传的文件存在 GitHub Release 附件（uploads.github.com，支持大文件）；历史文档仍在仓库 data/files/
   if (doc.assetId) {
     const assetApi = `https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/releases/assets/${doc.assetId}`;
+    const reqHeaders = { ...ghHeaders(cfg), Accept: "application/octet-stream" };
+    if (rangeHeader) reqHeaders["Range"] = rangeHeader;
     let res = await fetch(assetApi, {
-      headers: { ...ghHeaders(cfg), Accept: "application/octet-stream" },
+      headers: reqHeaders,
       redirect: "follow",
       cf: { cacheTtl: 0, cacheEverything: false },
     });
-    if (res.status !== 200 && doc.assetUrl) {
-      res = await fetch(doc.assetUrl, { redirect: "follow", cf: { cacheTtl: 0, cacheEverything: false } });
+    if (res.status !== 200 && res.status !== 206 && doc.assetUrl) {
+      res = await fetch(doc.assetUrl, {
+        headers: rangeHeader ? { Range: rangeHeader } : undefined,
+        redirect: "follow",
+        cf: { cacheTtl: 0, cacheEverything: false },
+      });
     }
-    if (res.status === 200) {
-      return new Response(res.body, { status: 200, headers });
+    if (res.status === 200 || res.status === 206) {
+      return fileResponseFromUpstream(res, headers);
     }
   }
 
@@ -654,9 +676,10 @@ async function handleDownloadFile(cfg, id) {
   if (doc.filePath) {
     const rawUrl = `https://raw.githubusercontent.com/${cfg.GH_OWNER}/${cfg.GH_REPO}/${cfg.GH_BRANCH}/${doc.filePath}`;
     const headersRaw = cfg.GH_TOKEN ? { "Authorization": `Bearer ${cfg.GH_TOKEN}` } : {};
+    if (rangeHeader) headersRaw["Range"] = rangeHeader;
     const res = await fetch(rawUrl, { headers: headersRaw, cf: { cacheTtl: 0, cacheEverything: false } });
-    if (res.status === 200) {
-      return new Response(res.body, { status: 200, headers });
+    if (res.status === 200 || res.status === 206) {
+      return fileResponseFromUpstream(res, headers);
     }
   }
 

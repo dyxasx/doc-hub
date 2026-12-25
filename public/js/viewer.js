@@ -301,43 +301,41 @@
     els.progress.hidden = false;
     els.progress.classList.add('indeterminate');
     els.bar.style.width = '0%';
-    showLoading('正在连接下载源');
+    showLoading('正在连接服务器');
 
     let lastPercent = -1;
-    const onProgress = (got, total) => {
-      if (total > 0) {
-        const pct = Math.min(99, Math.round(got / total * 100));
+    try {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.min.js';
+      // 通过 Range 分片按需加载：先渲染首屏页面，后续页滚动到时再取，不用等整份大文件下载完
+      const task = window.pdfjsLib.getDocument({
+        url: fileUrl,
+        cMapUrl: '/vendor/pdfjs/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+        rangeChunkSize: 524288,
+        disableAutoFetch: true,
+        withCredentials: false
+      });
+      state.loadingTask = task;
+      task.onProgress = ({ loaded, total }) => {
+        if (!total) {
+          if (loaded) els.stateDesc.textContent = `正在加载文档（已接收 ${U.formatSize(loaded)}）`;
+          return;
+        }
+        const pct = Math.min(99, Math.round(loaded / total * 100));
         els.progress.classList.remove('indeterminate');
         els.bar.style.width = pct + '%';
         if (pct !== lastPercent) {
           lastPercent = pct;
-          els.stateDesc.textContent = `正在加载文档 ${pct}%（${U.formatSize(got)} / ${U.formatSize(total)}）`;
+          els.stateDesc.textContent = `正在加载文档 ${pct}%（${U.formatSize(loaded)} / ${U.formatSize(total)}）`;
         }
-      } else {
-        els.stateDesc.textContent = `正在加载文档（已接收 ${U.formatSize(got)}）`;
-      }
-    };
-
-    try {
-      const bytes = await fetchBytes(onProgress);
-      els.progress.classList.remove('indeterminate');
-      els.bar.style.width = '100%';
-      if (!isPdfBytes(bytes)) throw new Error('文件内容不是有效的 PDF，可能下载源返回了错误页面');
-
-      els.stateDesc.textContent = '正在解析文档版式…';
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/build/pdf.worker.min.js';
-      const task = window.pdfjsLib.getDocument({
-        data: bytes,
-        cMapUrl: 'vendor/pdfjs/cmaps/',
-        cMapPacked: true,
-        standardFontDataUrl: 'vendor/pdfjs/standard_fonts/',
-        disableRange: true,
-        disableStream: true
-      });
-      state.loadingTask = task;
+      };
       const pdf = await task.promise;
       state.pdf = pdf;
       state.numPages = pdf.numPages;
+      els.bar.style.width = '100%';
+      els.progress.classList.add('indeterminate');
+      els.stateDesc.textContent = '正在解析文档版式…';
       await buildPages(pdf);
 
       els.state.hidden = true;
