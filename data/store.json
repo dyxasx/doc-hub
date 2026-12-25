@@ -186,19 +186,6 @@
       "filePath": "data/files/doc-1798181332564-sigmru-12.11送一分厂车载充电机.xlsx",
       "downloadCount": 0,
       "uploadTime": 1798181334692
-    },
-    {
-      "id": "doc-1798183308077-2as2hq",
-      "title": "__autotest__",
-      "description": "临时测试，会自动删除",
-      "categoryId": null,
-      "filename": "__autotest_2mb_1798183300999.bin",
-      "filetype": "bin",
-      "mimeType": "application/octet-stream",
-      "fileSize": 2097152,
-      "filePath": "data/files/doc-1798183308077-2as2hq-__autotest_2mb_1798183300999.bin",
-      "downloadCount": 0,
-      "uploadTime": 1798183311022
     }
   ],
   "initialized": true
