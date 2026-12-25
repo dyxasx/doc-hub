@@ -273,7 +273,7 @@
       });
     }
 
-    // ========== 单文件上传 ==========
+    // ========== 单文件上传（二进制流式直传，不经 base64 JSON，避免大文件内存超限） ==========
     async function uploadOne(item) {
       let fileToUpload = item.file;
 
@@ -285,21 +285,30 @@
         }
       }
 
-      const arrayBuffer = await fileToUpload.arrayBuffer();
-      const base64Data = arrayBufferToBase64(arrayBuffer);
+      const metaTitle = (item.title || fileToUpload.name.replace(/\.[^.]+$/, "")).slice(0, 200);
+      const metaDesc = document.getElementById("description").value.trim().slice(0, 600);
+      const headers = {
+        "Content-Type": "application/octet-stream",
+        "x-file-size": String(fileToUpload.size),
+        "x-doc-filename": encodeURIComponent(fileToUpload.name),
+        "x-doc-title": encodeURIComponent(metaTitle),
+        "x-doc-description": encodeURIComponent(metaDesc),
+        "x-doc-category": encodeURIComponent(document.getElementById("categorySelect").value),
+        "x-doc-mime": encodeURIComponent(getMimeType(fileToUpload.name)),
+      };
+      const token = Auth.getToken();
+      if (token) headers["Authorization"] = "Bearer " + token;
 
-      await api("/documents", {
+      const res = await fetch(API_BASE + "/documents/raw", {
         method: "POST",
-        body: JSON.stringify({
-          title: item.title || item.file.name.replace(/\.[^.]+$/, ""),
-          description: document.getElementById("description").value.trim(),
-          categoryId: document.getElementById("categorySelect").value,
-          filename: fileToUpload.name,
-          filetype: fileToUpload.name.split(".").pop().toLowerCase(),
-          mimeType: getMimeType(fileToUpload.name),
-          fileData: base64Data,
-        }),
+        headers: headers,
+        body: fileToUpload,
       });
+      let data = null;
+      try { data = await res.json(); } catch (_) { /* 非 JSON 响应（网关错误等） */ }
+      if (!res.ok || !data || !data.success) {
+        throw new Error((data && data.error) || ("上传失败（HTTP " + res.status + "），文件可能过大被服务器拒绝"));
+      }
     }
 
     // ========== 批量上传（串行，避免并发写冲突） ==========

@@ -222,6 +222,75 @@ async function uploadFileToGitHub(cfg, filePath, base64Content) {
   await commitFiles(cfg, `upload file ${filePath}`, [{ path: filePath, sha: blobSha }]);
 }
 
+// 流式上传文件到 GitHub：把请求体二进制边读边转 base64，直接流入 create blob 的 JSON 请求体，
+// 全程只占当前分片的少量内存（避免 56MB+ 文件在 Worker 128MB 内存里同时持有 raw + base64 + JSON 多份副本）。
+async function uploadStreamToGitHub(cfg, readableSrc, size) {
+  if (!cfg.GH_TOKEN) throw new Error("GITHUB_TOKEN 未配置");
+
+  const prefix = '{"content":"';
+  const suffix = '","encoding":"base64"}';
+  const b64Len = Math.ceil(size / 3) * 4;
+  const totalLen = prefix.length + b64Len + suffix.length;
+
+  let readable, writable;
+  if (typeof FixedLengthStream !== "undefined") {
+    const fl = new FixedLengthStream(totalLen);
+    readable = fl.readable;
+    writable = fl.writable;
+  } else {
+    // 环境无 FixedLengthStream 时退化为普通流（GitHub 可能要求 Content-Length）
+    const ts = new TransformStream();
+    readable = ts.readable;
+    writable = ts.writable;
+  }
+  const encoder = new TextEncoder();
+
+  const pump = (async () => {
+    const writer = writable.getWriter();
+    const reader = readableSrc.getReader();
+    try {
+      await writer.write(encoder.encode(prefix));
+      let carry = new Uint8Array(0);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || !value.byteLength) continue;
+        let buf;
+        if (carry.length) {
+          buf = new Uint8Array(carry.length + value.byteLength);
+          buf.set(carry, 0);
+          buf.set(value, carry.length);
+        } else {
+          buf = value;
+        }
+        const rem = buf.byteLength % 3;
+        const usable = buf.byteLength - rem;
+        carry = rem ? buf.slice(usable) : new Uint8Array(0);
+        if (usable > 0) await writer.write(encoder.encode(bytesToB64(buf.subarray(0, usable))));
+      }
+      if (carry.length) await writer.write(encoder.encode(bytesToB64(carry)));
+      await writer.write(encoder.encode(suffix));
+      await writer.close();
+    } catch (err) {
+      try { await reader.cancel(err); } catch (_) { /* ignore */ }
+      try { await writer.abort(err); } catch (_) { /* ignore */ }
+      throw err;
+    }
+  })();
+  pump.catch(() => { /* 错误通过 fetch 失败体现 */ });
+
+  const blobRes = await fetch(`https://api.github.com/repos/${cfg.GH_OWNER}/${cfg.GH_REPO}/git/blobs`, {
+    method: "POST",
+    headers: { ...ghHeaders(cfg), "Content-Type": "application/json" },
+    body: readable,
+  });
+  if (blobRes.status !== 201) {
+    const t = await blobRes.text().catch(() => "");
+    throw new Error(`GitHub 上传失败（blob HTTP ${blobRes.status}）${t ? ": " + t.slice(0, 180) : ""}`);
+  }
+  return (await blobRes.json()).sha;
+}
+
 async function deleteFileFromGitHub(cfg, filePath) {
   if (!cfg.GH_TOKEN) return;
   try {
@@ -236,7 +305,7 @@ async function deleteFileFromGitHub(cfg, filePath) {
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-file-size, x-doc-filename, x-doc-title, x-doc-description, x-doc-category, x-doc-mime",
 };
 
 function json(data, status = 200) {
@@ -294,9 +363,10 @@ export async function onRequest(context) {
   const segments = rawPath.replace(/^\/api\/?/, "").split("/").filter(Boolean);
   const method = request.method;
 
-  // 解析 body
+  // 解析 body（二进制直传上传走流式处理，不能提前把 body 当 JSON 读掉）
+  const isRawUpload = method === "POST" && segments[0] === "documents" && segments[1] === "raw";
   let body = {};
-  if (method === "POST") {
+  if (method === "POST" && !isRawUpload) {
     try { body = await request.json(); } catch { /* 非 JSON */ }
   }
 
@@ -315,8 +385,13 @@ export async function onRequest(context) {
     if (method === "GET" && segments[0] === "documents" && segments[2] === "file") {
       return await handleDownloadFile(cfg, segments[1]);
     }
+    // POST /api/documents/raw（二进制流式上传，避免 base64 JSON 撑爆 Worker 128MB 内存）
+    if (method === "POST" && segments[0] === "documents" && segments[1] === "raw") {
+      if (!authPayload) return json({ error: "未登录" }, 401);
+      return await handleUploadDocumentRaw(cfg, request);
+    }
     // POST /api/documents
-    if (method === "POST" && segments[0] === "documents") {
+    if (method === "POST" && segments[0] === "documents" && !segments[1]) {
       if (!authPayload) return json({ error: "未登录" }, 401);
       return await handleUploadDocument(cfg, body);
     }
@@ -495,6 +570,55 @@ async function handleDownloadFile(cfg, id) {
   }
 
   return json({ error: "文件数据不存在" }, 404);
+}
+
+// 二进制流式上传：请求体就是文件本身，元数据放请求头（encodeURIComponent 编码）
+async function handleUploadDocumentRaw(cfg, request) {
+  const h = request.headers;
+  const dec = (v) => { try { return decodeURIComponent(v || "").trim(); } catch (_) { return ""; } };
+  const filename = dec(h.get("x-doc-filename"));
+  const title = dec(h.get("x-doc-title"));
+  const description = dec(h.get("x-doc-description"));
+  const categoryId = dec(h.get("x-doc-category"));
+  const mimeType = dec(h.get("x-doc-mime")) || "application/octet-stream";
+  const size = parseInt(h.get("x-file-size") || "0", 10);
+
+  if (!filename) return json({ error: "缺少文件信息" }, 400);
+  if (!size || size <= 0) return json({ error: "缺少文件内容" }, 400);
+  if (size > MAX_UPLOAD_SIZE) return json({ error: "文件太大，最大支持100MB" }, 400);
+  if (!request.body) return json({ error: "缺少文件内容" }, 400);
+
+  // 1. 先读最新数据（读取失败立即报错，不会留下孤儿文件）
+  const data = await loadData(cfg);
+
+  const docId = "doc-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  const safeName = safeFilename(filename);
+  const filePath = `${FILES_DIR}/${docId}-${safeName}`;
+
+  // 2. 流式上传文件本体到 GitHub（Git Data API）
+  const blobSha = await uploadStreamToGitHub(cfg, request.body, size);
+  await commitFiles(cfg, `upload file ${filePath}`, [{ path: filePath, sha: blobSha }]);
+
+  // 3. 元数据写入 store.json
+  const doc = {
+    id: docId,
+    title: title || filename.replace(/\.[^.]+$/, ""),
+    description: description || "",
+    categoryId: categoryId || null,
+    filename,
+    filetype: filename.split(".").pop().toLowerCase(),
+    mimeType,
+    fileSize: size,
+    filePath,
+    downloadCount: 0,
+    uploadTime: Date.now(),
+  };
+
+  data.documents = data.documents || [];
+  data.documents.push(doc);
+  await saveData(cfg, data);
+
+  return json({ success: true, message: "上传成功", id: docId, title: doc.title });
 }
 
 async function handleUploadDocument(cfg, body) {
