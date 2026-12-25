@@ -18,6 +18,7 @@ function getEnv(env) {
 
 const DATA_FILE = "data/store.json";
 const FILES_DIR = "data/files";
+const MAX_UPLOAD_SIZE = 100 * 1024 * 1024; // 单文件上限 100MB（与前端一致）
 const API_VERSION = "v3";
 
 // 内存缓存（同一 isolate 内复用，减少 GitHub API 调用；写操作会同步刷新）
@@ -504,9 +505,9 @@ async function handleUploadDocument(cfg, body) {
   const bytes = b64ToBytes(fileData);
   const fileSize = bytes.length;
 
-  // 单文件最大 25MB（与前端一致）
-  if (fileSize > 25 * 1024 * 1024) {
-    return json({ error: "文件太大，最大支持25MB" }, 400);
+  // 单文件最大 100MB（与前端一致）
+  if (fileSize > MAX_UPLOAD_SIZE) {
+    return json({ error: "文件太大，最大支持100MB" }, 400);
   }
 
   // 1. 先读最新数据（读取失败立即报错，不会留下孤儿文件）

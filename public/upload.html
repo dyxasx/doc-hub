@@ -17,7 +17,7 @@
       <div class="upload-zone" id="uploadZone" onclick="document.getElementById('fileInput').click()">
         <i class="fa-solid fa-cloud-arrow-up"></i>
         <div style="font-size:18px;margin-bottom:4px;" id="uploadZoneText" data-i18n="batch_drop_hint">点击选择文件（支持多选）或拖拽到此处</div>
-        <div style="font-size:13px;color:var(--text-light);" data-i18n="file_type_hint">支持 PDF / Word / Excel / PPT / 图片 / TXT / 压缩包等（最大 25MB，超过自动压缩图片）</div>
+        <div style="font-size:13px;color:var(--text-light);" data-i18n="file_type_hint">支持 PDF / Word / Excel / PPT / 图片 / TXT / 压缩包等（最大 100MB，超过自动压缩图片）</div>
         <input type="file" id="fileInput" style="display:none;" multiple onchange="onFilesSelected(this)">
       </div>
 
@@ -121,7 +121,7 @@
       let rejected = [];
       for (const file of fileList) {
         const isImage = ["image/jpeg", "image/png", "image/webp"].includes(file.type);
-        if (file.size > 25 * 1024 * 1024 && !isImage) {
+        if (file.size > 100 * 1024 * 1024 && !isImage) {
           rejected.push(file.name + " (" + formatSize(file.size) + ")");
           continue;
         }
@@ -280,7 +280,7 @@
       // 大图片自动压缩
       if (item.file.size > 2 * 1024 * 1024 && ["image/jpeg", "image/png", "image/webp"].includes(item.file.type)) {
         fileToUpload = await compressImage(item.file);
-        if (fileToUpload.size > 25 * 1024 * 1024) {
+        if (fileToUpload.size > 100 * 1024 * 1024) {
           throw new Error(t("img_still_large"));
         }
       }
