@@ -20,7 +20,7 @@
 | 前端 | 纯 HTML + CSS + JS（无框架依赖），`public/` |
 | API | Cloudflare Pages Functions（`functions/api/[[path]].js`，处理 `/api/*`） |
 | 数据存储 | 本仓库的 `data/store.json`（文档元信息、分类、管理员密码哈希） |
-| 文件存储 | 本仓库的 `data/files/*`（PDF 等原文件，经 `/api/documents/:id/file` 读取） |
+| 文件存储 | 历史文档在 `data/files/*`；新上传文件存 GitHub Release `doc-files-storage` 的附件（二进制流式直传，不进 Git 历史、不占 Worker 内存）；统一经 `/api/documents/:id/file` 读取 |
 | 部署 | Cloudflare Pages（构建命令 `node scripts/build.js`，输出目录 `dist`） |
 
 ## 部署（Cloudflare Pages）
@@ -71,7 +71,8 @@ doc-hub/
 | GET | `/api/documents` | 查询文档列表（分页/搜索/分类） | 公开 |
 | GET | `/api/documents/:id` | 单个文档详情 | 公开 |
 | GET | `/api/documents/:id/file` | 预览 / 下载文件 | 公开 |
-| POST | `/api/documents` | 上传文档 | 需登录 |
+| POST | `/api/documents/raw` | 上传文档（请求体为文件二进制流，元数据走请求头；前端使用） | 需登录 |
+| POST | `/api/documents` | 上传文档（旧版 JSON + base64，兼容用；受 GitHub blob API 约几十 MB 上限约束） | 需登录 |
 | DELETE | `/api/documents/:id` | 删除文档 | 需登录 |
 | GET | `/api/categories` | 分类列表 | 公开 |
 | POST | `/api/categories` | 添加分类 | 需登录 |
@@ -85,11 +86,11 @@ doc-hub/
 
 - **前台**：打开首页搜索或按分类筛选，点击文档卡片进入预览页；PDF / 图片 / 文本可在线预览，其余格式直接下载。
 - **后台**：访问 `/login.html` 登录 → 管理页查看统计、管理文档与分类、修改密码；点「上传文档」选择文件并填写信息。
-- **数据位置**：全部存于本仓库 `data/store.json` 与 `data/files/`，可直接在 GitHub 查看或编辑。
+- **数据位置**：元信息在 `data/store.json`，历史文件在 `data/files/`，新上传文件在 GitHub Releases 的 `doc-files-storage` 发布附件中（删除文档时对应附件一并删除），均可直接在 GitHub 查看。
 
 ## 限制说明
 
-- 平台单文件与请求体限制以内可正常使用（前端已对超过阈值的大图做压缩）；超大文件建议压缩后再上传。
+- 单文件上限 100MB（前端 `<input>` 队列校验 + 服务端校验）。上传走 `/api/documents/raw` 二进制直传：Worker 流式转发到 GitHub Release 附件，不经过 base64 也不整体读入内存，因此 25MB 以上、直至接近 100MB 的文件都可正常上传（Cloudflare 请求体上限 100MB）。前端已对超过阈值的大图做压缩。
 - GitHub API 认证用户每小时 5000 次请求（函数内 5 秒内存缓存减少调用）。
 - 仓库为 Public：文档本身公开可下载，登录只保护后台写操作。
 
@@ -102,4 +103,4 @@ doc-hub/
 > 在 GitHub 仓库编辑 `data/store.json` 的 `admin.password`（SHA-256 十六进制哈希），或改回默认值后登录再修改。
 
 **Q：数据存在哪？**
-> 本仓库 `data/store.json` 与 `data/files/`，与原库 `doc-query-system` 完全独立。
+> 元信息在仓库 `data/store.json`，历史文件在 `data/files/`，新上传文件存本仓库 Releases 的 `doc-files-storage` 附件；与原库 `doc-query-system` 完全独立。请勿手动删除该 Release。
