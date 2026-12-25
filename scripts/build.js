@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * 构建脚本：只把 H5/后台静态资源与 JSON 清单输出到 dist/
- * 重要：docs/ 下的文档文件（最大 50MB）不复制到 dist，
- * 以规避 Cloudflare Pages 单文件 25 MiB 上限；下载走 raw.githubusercontent.com。
+ * 构建脚本：把 public/ 复制到 dist/ 作为 Cloudflare Pages 的静态输出目录。
+ * - functions/ 保留在仓库根目录，由 Cloudflare Pages 自动识别为 Pages Functions（/api/*）
+ * - data/store.json 与 data/files/* 不进入 dist：它们是 GitHub 仓库中的数据源，
+ *   由 /api 通过 GitHub API 读写（规避 Pages 单文件 25 MiB 限制，也避免构建产物过大）
  */
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
+const SRC = path.join(ROOT, 'public');
 const DIST = path.join(ROOT, 'dist');
 
 function copyRecursive(src, dest) {
@@ -26,23 +28,21 @@ function copyRecursive(src, dest) {
 function main() {
   fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(DIST, { recursive: true });
-
-  copyRecursive(path.join(ROOT, 'public'), DIST);
-  copyRecursive(path.join(ROOT, 'data'), path.join(DIST, 'data'));
+  copyRecursive(SRC, DIST);
 
   let count = 0;
   let bytes = 0;
-  function walk(dir) {
+  (function walk(dir) {
     for (const name of fs.readdirSync(dir)) {
       const p = path.join(dir, name);
       const stat = fs.statSync(p);
       if (stat.isDirectory()) walk(p);
       else { count++; bytes += stat.size; }
     }
-  }
-  walk(DIST);
+  })(DIST);
+
   console.log(`[build] dist ready: ${count} files, ${(bytes / 1024).toFixed(1)} KB`);
-  console.log('[build] docs/ excluded from Pages output (served from GitHub raw)');
+  console.log('[build] functions/ deployed from repo root; data/ read & written via GitHub API');
 }
 
 main();

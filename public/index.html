@@ -2,90 +2,151 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-  <meta name="theme-color" content="#2563eb">
-  <meta name="description" content="文档下载查询中心：快速检索并下载 PDF、Word、Excel 文档">
-  <title>文档下载中心</title>
-  <link rel="stylesheet" href="css/base.css">
-  <link rel="stylesheet" href="css/h5.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>文档中心</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-  <header class="hero">
-    <div class="hero-inner">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/>
-          </svg>
-        </div>
-        <div>
-          <h1 id="site-title">文档下载中心</h1>
-          <p id="site-subtitle">快速检索 · 一键下载</p>
-        </div>
-      </div>
-      <div class="hero-actions">
-        <button class="refresh-btn" id="btn-open-browser" title="在浏览器中打开本页" aria-label="在浏览器中打开本页">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
-        </button>
-        <button class="refresh-btn" id="btn-refresh" title="刷新数据" aria-label="刷新数据">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+  <div id="navbar"></div>
+  <div class="container">
+    <!-- 搜索区 -->
+    <div class="search-section">
+      <div class="search-bar">
+        <input type="text" id="searchInput" data-i18n-ph="search_ph" placeholder="搜索文档标题或描述...">
+        <button class="btn btn-primary" onclick="doSearch()">
+          <i class="fa-solid fa-search"></i> <span data-i18n="search_btn">搜索</span>
         </button>
       </div>
+      <div class="category-filter" id="categoryFilter"></div>
     </div>
-    <div class="search-wrap">
-      <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="search" type="search" placeholder="搜索文档名称、简介或文件名" autocomplete="off">
-      <button id="search-clear" class="search-clear" aria-label="清空搜索" hidden>×</button>
-    </div>
-  </header>
 
-  <div class="inapp-tip" id="inapp-tip" hidden>
-    当前在内置浏览器中打开，点右上角 <strong>···</strong> 选择「在浏览器中打开」即可直接预览或下载
-  </div>
-
-  <div class="sticky-bar">
-    <div class="chips" id="category-chips"></div>
-    <div class="bar-row">
-      <span class="result-count" id="result-count">共 0 份文档</span>
-      <div class="sort-box">
-        <label for="sort">排序</label>
-        <select id="sort" aria-label="排序方式">
-          <option value="default">默认排序</option>
-          <option value="newest">最新上传</option>
-          <option value="name">名称排序</option>
-        </select>
+    <!-- 文档列表 -->
+    <div id="docListArea">
+      <div class="doc-grid" id="docGrid"></div>
+      <div id="emptyState" class="empty-state" style="display:none;">
+        <i class="fa-solid fa-folder-open"></i>
+        <p style="font-size:18px;margin-bottom:8px;" data-i18n="no_docs">暂无文档</p>
+        <p data-i18n="no_docs_hint">文档上传后将在这里展示</p>
       </div>
+      <div id="pagination" class="pagination"></div>
     </div>
   </div>
 
-  <main class="container">
-    <div id="status" class="status-block" hidden></div>
-    <div id="list" class="doc-list"></div>
-  </main>
+  <script src="/js/app.js"></script>
+  <script>
+    let currentPage = 1;
+    let currentKeyword = "";
+    let currentCategory = "";
+    let totalPages = 1;
 
-  <footer class="footer">
-    <span>文档由 GitHub 仓库托管 · 自动同步更新</span>
-    <a href="admin.html">管理后台</a>
-  </footer>
+    // 初始化导航 + 应用语言
+    document.getElementById("navbar").innerHTML = renderNavbar("home");
+    applyI18n();
+    document.title = t("app_title");
 
-  <!-- 文档详情弹层 -->
-  <div class="modal-mask" id="detail-mask">
-    <div class="modal-card detail-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
-      <div class="modal-head">
-        <h3>文档详情</h3>
-        <button class="modal-close" data-close="detail-mask" aria-label="关闭">×</button>
-      </div>
-      <div class="modal-body" id="detail-body"></div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" id="btn-copy-link">复制链接</button>
-        <a class="btn btn-soft" id="btn-detail-open" target="_blank" rel="noopener">浏览器打开</a>
-        <button class="btn btn-primary" id="btn-detail-download">下载文档</button>
-      </div>
-    </div>
-  </div>
+    // 加载分类
+    async function loadCategories() {
+      try {
+        const data = await api("/categories");
+        const filterEl = document.getElementById("categoryFilter");
+        let html = '<div class="cat-chip ' + (currentCategory === "" ? "active" : "") + '" onclick="selectCategory(\'\')">' + t("all_categories") + '</div>';
+        data.categories.forEach(function(cat) {
+          html += '<div class="cat-chip ' + (currentCategory === cat.id ? "active" : "") + '" onclick="selectCategory(\'' + cat.id + '\')">' +
+            '<i class="fa-solid ' + cat.icon + '"></i> ' + cat.name + ' (' + cat.docCount + ')</div>';
+        });
+        filterEl.innerHTML = html;
+      } catch(e) {
+        console.error("Failed to load categories:", e);
+      }
+    }
 
-  <script src="js/config.js"></script>
-  <script src="js/utils.js"></script>
-  <script src="js/h5.js"></script>
+    function selectCategory(catId) {
+      currentCategory = catId;
+      currentPage = 1;
+      loadDocuments();
+      loadCategories();
+    }
+
+    function doSearch() {
+      currentKeyword = document.getElementById("searchInput").value.trim();
+      currentPage = 1;
+      loadDocuments();
+    }
+
+    document.getElementById("searchInput").addEventListener("keypress", function(e) {
+      if (e.key === "Enter") doSearch();
+    });
+
+    // 加载文档列表
+    async function loadDocuments() {
+      let url = "/documents?page=" + currentPage;
+      if (currentKeyword) url += "&q=" + encodeURIComponent(currentKeyword);
+      if (currentCategory) url += "&category=" + currentCategory;
+
+      try {
+        const data = await api(url);
+        const grid = document.getElementById("docGrid");
+        const empty = document.getElementById("emptyState");
+
+        if (data.documents.length === 0) {
+          grid.innerHTML = "";
+          empty.style.display = "block";
+        } else {
+          empty.style.display = "none";
+          grid.innerHTML = data.documents.map(function(doc) {
+            return '<div class="doc-card" onclick="location.href=\'/view.html?id=' + doc.id + '\'">' +
+              '<div class="doc-card-header">' +
+                '<div class="doc-icon"><i class="fa-solid ' + doc.fileIcon + '"></i></div>' +
+                '<div>' +
+                  '<div class="doc-card-title">' + doc.title + '</div>' +
+                  '<div class="doc-card-desc">' + (doc.description || t("no_desc")) + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="doc-card-footer">' +
+                (doc.category ? '<span class="doc-card-cat"><i class="fa-solid ' + doc.category.icon + '"></i> ' + doc.category.name + '</span>' : '<span></span>') +
+                '<span>' + doc.fileSizeFormatted + '</span>' +
+              '</div>' +
+            '</div>';
+          }).join("");
+        }
+
+        totalPages = data.totalPages;
+        renderPagination(data.page, data.totalPages, data.total);
+      } catch(e) {
+        showToast(t("load_failed") + ": " + e.message, "error");
+      }
+    }
+
+    function renderPagination(page, totalPages, total) {
+      const el = document.getElementById("pagination");
+      if (totalPages <= 1) {
+        el.innerHTML = '<span class="page-info">' + t("total_docs_only", { n: total }) + '</span>';
+        return;
+      }
+      let html = "";
+      html += '<button onclick="goPage(' + (page - 1) + ')" ' + (page <= 1 ? "disabled" : "") + '><i class="fa-solid fa-chevron-left"></i></button>';
+      html += '<span class="page-info">' + t("page_info", { p: page, t: totalPages, n: total }) + '</span>';
+      html += '<button onclick="goPage(' + (page + 1) + ')" ' + (page >= totalPages ? "disabled" : "") + '><i class="fa-solid fa-chevron-right"></i></button>';
+      el.innerHTML = html;
+    }
+
+    function goPage(p) {
+      currentPage = p;
+      loadDocuments();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    // 语言切换时刷新动态内容
+    window.onLangChange = function() {
+      document.title = t("app_title");
+      loadCategories();
+      loadDocuments();
+    };
+
+    // 初始化
+    loadCategories();
+    loadDocuments();
+  </script>
 </body>
 </html>

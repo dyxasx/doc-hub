@@ -1,6 +1,0 @@
-[
-  { "id": "policy", "name": "规章制度", "sort": 1 },
-  { "id": "guide", "name": "操作指南", "sort": 2 },
-  { "id": "form", "name": "表单模板", "sort": 3 },
-  { "id": "notice", "name": "通知公告", "sort": 4 }
-]

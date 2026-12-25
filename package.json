@@ -1,13 +1,10 @@
 {
-  "name": "doc-hub-h5",
+  "name": "doc-hub",
   "version": "1.0.0",
   "private": true,
-  "description": "基于 GitHub + Cloudflare Pages 的纯静态文档下载查询 H5 工具",
+  "description": "H5 文档查询系统（Cloudflare Pages + Pages Functions + GitHub 仓库存储）",
   "scripts": {
-    "build": "node scripts/build.js",
-    "preview": "node scripts/build.js && node scripts/serve.js"
+    "build": "node scripts/build.js"
   },
-  "engines": {
-    "node": ">=16"
-  }
+  "dependencies": {}
 }

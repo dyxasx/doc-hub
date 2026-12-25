@@ -1,5 +1,4 @@
-/data/*
-  Cache-Control: no-cache, no-store, must-revalidate
+/*
   X-Content-Type-Options: nosniff
 
 /
@@ -8,10 +7,16 @@
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
+/view.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/login.html
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /admin.html
   Cache-Control: no-cache, no-store, must-revalidate
 
-/admin
+/upload.html
   Cache-Control: no-cache, no-store, must-revalidate
 
 /js/*
