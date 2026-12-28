@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#2563eb">
   <meta name="description" content="文档在线预览：无需安装插件，手机与电脑浏览器均可直接查看">
   <title>文档在线预览</title>
-  <link rel="stylesheet" href="/css/viewer-base.css">
-  <link rel="stylesheet" href="/css/viewer.css">
+  <link rel="stylesheet" href="/css/viewer-base.css?v=20261228">
+  <link rel="stylesheet" href="/css/viewer.css?v=20261228">
 </head>
 <body class="viewer-body">
   <div class="viewer-progress" id="viewer-progress" hidden><i id="viewer-progress-bar"></i></div>
@@ -38,10 +38,12 @@
     <span class="zoom-label" id="zoom-label">100%</span>
     <button type="button" id="zoom-in" aria-label="放大" title="放大">+</button>
     <span class="tools-divider" aria-hidden="true"></span>
+    <button type="button" class="hd-btn active" id="btn-hd" aria-label="切换高清渲染" title="切换高清渲染">高清</button>
+    <span class="tools-divider" aria-hidden="true"></span>
     <span class="page-indicator" id="page-indicator">1 / 1</span>
   </div>
 
   <script src="/vendor/pdfjs/build/pdf.min.js"></script>
-  <script src="/js/viewer.js"></script>
+  <script src="/js/viewer.js?v=20261228"></script>
 </body>
 </html>

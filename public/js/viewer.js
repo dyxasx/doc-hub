@@ -78,6 +78,7 @@
     tools: $('#viewer-tools'),
     zoomOut: $('#zoom-out'),
     zoomIn: $('#zoom-in'),
+    hd: $('#btn-hd'),
     zoomLabel: $('#zoom-label'),
     pageInd: $('#page-indicator')
   };
@@ -100,6 +101,7 @@
     fitScale: 1,
     zoomIdx: 2, // ZOOMS[2] === 1
     zoom: 1,
+    hd: true, // 默认高清渲染：扫描版 PDF 的小字才不会发虚
     generation: 0,
     renderChain: Promise.resolve(),
     currentPage: 1,
@@ -385,7 +387,7 @@
       el.style.width = '100%';
       el.innerHTML = `<div class="pdf-page-loading"><span>${i + 1}</span></div>`;
       els.pages.appendChild(el);
-      return { el, w: s.w, h: s.h, canvas: null, renderedZoom: 0, renderTask: null, queued: false, visible: false };
+      return { el, w: s.w, h: s.h, canvas: null, renderedZoom: 0, renderedHd: false, renderTask: null, queued: false, visible: false };
     });
   }
 
@@ -403,6 +405,18 @@
     });
   }
 
+  /** 计算渲染倍率：默认高清模式让扫描版 PDF 的小字保持锐利，同时限制画布尺寸避免内存溢出 */
+  function getRenderDpr(p, fitZoom) {
+    const device = Math.min(window.devicePixelRatio || 1, 3);
+    let dpr = state.hd
+      ? Math.min(Math.max(device, 2) * 1.5, 4)
+      : Math.max(device, 1.25);
+    const maxDim = 4096;
+    const over = Math.max(p.w * fitZoom * dpr, p.h * fitZoom * dpr) / maxDim;
+    if (over > 1) dpr = dpr / over;
+    return dpr;
+  }
+
   /** 按当前缩放重新计算每页尺寸，并对可见页重新渲染 */
   function applyZoom() {
     if (!state.pages.length) return;
@@ -413,6 +427,7 @@
     state.pages.forEach((p, i) => {
       p.queued = false;
       p.renderedZoom = 0;
+      p.renderedHd = false;
       const cssW = Math.max(1, Math.floor(p.w * state.fitScale * state.zoom));
       const cssH = Math.max(1, Math.floor(p.h * state.fitScale * state.zoom));
       p.el.style.width = cssW + 'px';
@@ -427,11 +442,11 @@
 
   function scheduleRender(i, gen) {
     const p = state.pages[i];
-    if (!p || p.queued || p.renderedZoom === state.zoom) return;
+    if (!p || p.queued || (p.renderedZoom === state.zoom && p.renderedHd === state.hd)) return;
     p.queued = true;
     state.renderChain = state.renderChain.then(async () => {
       p.queued = false;
-      if (gen !== state.generation || p.renderedZoom === state.zoom) return;
+      if (gen !== state.generation || (p.renderedZoom === state.zoom && p.renderedHd === state.hd)) return;
       await renderPage(i, gen);
     }).catch(() => { /* 单页失败不影响其它页 */ });
   }
@@ -449,8 +464,9 @@
     }
     try {
       if (gen !== state.generation) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const viewport = page.getViewport({ scale: state.fitScale * state.zoom * dpr });
+      const fitZoom = state.fitScale * state.zoom;
+      const dpr = getRenderDpr(p, fitZoom);
+      const viewport = page.getViewport({ scale: fitZoom * dpr });
       let canvas = p.canvas;
       if (!canvas) {
         canvas = document.createElement('canvas');
@@ -460,7 +476,8 @@
       }
       canvas.width = Math.max(1, Math.floor(viewport.width));
       canvas.height = Math.max(1, Math.floor(viewport.height));
-      const ctx = canvas.getContext('2d', { alpha: false });
+      // 使用透明背景 + CSS 白底，避免重新渲染时 canvas 瞬间变黑
+      const ctx = canvas.getContext('2d');
       const task = page.render({ canvasContext: ctx, viewport: viewport });
       p.renderTask = task;
       try {
@@ -470,6 +487,7 @@
       }
       if (gen === state.generation) {
         p.renderedZoom = state.zoom;
+        p.renderedHd = state.hd;
         p.el.classList.add('is-rendered');
       }
     } catch (err) {
@@ -533,6 +551,12 @@
 
   els.zoomOut.addEventListener('click', () => setZoomIdx(state.zoomIdx - 1));
   els.zoomIn.addEventListener('click', () => setZoomIdx(state.zoomIdx + 1));
+  els.hd.addEventListener('click', () => {
+    state.hd = !state.hd;
+    els.hd.classList.toggle('active', state.hd);
+    els.hd.setAttribute('aria-pressed', String(state.hd));
+    applyZoom();
+  });
 
   let ticking = false;
   function updateCurrentPage() {

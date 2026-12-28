@@ -96,6 +96,7 @@ body.viewer-body {
 }
 .pdf-page .pdf-canvas {
   display: block; width: 100%; height: 100%;
+  background: #fff;
   position: relative; z-index: 2;
 }
 .pdf-page-loading {
@@ -136,6 +137,14 @@ body.viewer-body {
 .viewer-tools .zoom-label {
   min-width: 48px; text-align: center; font-size: 12px; font-weight: 700;
   color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.viewer-tools .hd-btn {
+  width: auto; height: 30px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; color: var(--text-2);
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.viewer-tools .hd-btn.active {
+  color: #fff; background: var(--primary); border-color: var(--primary);
 }
 .viewer-tools .tools-divider {
   width: 1px; height: 20px; background: var(--border); margin: 0 4px;
