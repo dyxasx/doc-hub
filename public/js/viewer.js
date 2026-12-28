@@ -316,7 +316,7 @@
         cMapUrl: '/vendor/pdfjs/cmaps/',
         cMapPacked: true,
         standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
-        rangeChunkSize: 524288,
+        rangeChunkSize: 2097152, // 2MB 分片：扫描图单页可达数 MB，减少往返次数
         disableAutoFetch: true,
         withCredentials: false
       });
@@ -584,7 +584,7 @@
         p.visible = en.isIntersecting;
         if (en.isIntersecting) scheduleRender(idx, state.generation);
       });
-    }, { rootMargin: '900px 0px' });
+    }, { rootMargin: '400px 0px' });
     state.pages.forEach(p => observer.observe(p.el));
   }
 
