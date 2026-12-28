@@ -101,7 +101,9 @@
     fitScale: 1,
     zoomIdx: 2, // ZOOMS[2] === 1
     zoom: 1,
-    hd: true, // 默认高清渲染：扫描版 PDF 的小字才不会发虚
+    hd: true, // 默认按 PDF 内嵌图片原始分辨率渲染，与原文件一样清晰
+    nativeScales: {}, // 每页内嵌图片的原始像素 / PDF 点数
+    nativePending: {},
     generation: 0,
     renderChain: Promise.resolve(),
     currentPage: 1,
@@ -405,16 +407,75 @@
     });
   }
 
-  /** 计算渲染倍率：默认高清模式让扫描版 PDF 的小字保持锐利，同时限制画布尺寸避免内存溢出 */
-  function getRenderDpr(p, fitZoom) {
+  function mulMatrix(a, b) {
+    return [
+      a[0] * b[0] + a[2] * b[1],
+      a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3],
+      a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4],
+      a[1] * b[4] + a[3] * b[5] + a[5]
+    ];
+  }
+
+  /** 读取本页内嵌扫描图的原始像素密度（像素 / PDF 点），用于 1:1 还原原图清晰度 */
+  async function detectNativeScale(page) {
+    try {
+      const OPS = window.pdfjsLib.OPS;
+      const list = await page.getOperatorList();
+      let ctm = [1, 0, 0, 1, 0, 0];
+      const stack = [];
+      let best = 0;
+      let checked = 0;
+      const n = Math.min(list.fnArray.length, 500);
+      for (let i = 0; i < n; i++) {
+        const fn = list.fnArray[i];
+        const args = list.argsArray[i] || [];
+        if (fn === OPS.save) stack.push(ctm.slice());
+        else if (fn === OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+        else if (fn === OPS.transform && args.length >= 6) ctm = mulMatrix(ctm, args.slice(0, 6));
+        else if (fn === OPS.paintImageXObject || fn === OPS.paintJpegXObject || fn === OPS.paintInlineImageXObject) {
+          let w = 0, h = 0;
+          if (fn === OPS.paintInlineImageXObject) {
+            const img = args[0];
+            w = img && img.width;
+            h = img && img.height;
+          } else {
+            try {
+              const imgObj = await page.objs.get(args[0]);
+              if (imgObj) { w = imgObj.width; h = imgObj.height; }
+            } catch (_) { /* ignore */ }
+          }
+          if (w && h) {
+            const wPt = Math.hypot(ctm[0], ctm[1]) || 1;
+            const hPt = Math.hypot(ctm[2], ctm[3]) || 1;
+            best = Math.max(best, w / wPt, h / hPt);
+            if (++checked >= 4) break;
+          }
+        }
+      }
+      return best;
+    } catch (err) {
+      console.warn('[viewer] native scale detect failed:', err);
+      return 0;
+    }
+  }
+
+  /** 计算渲染倍率：高清模式按内嵌原图像素 1:1 绘制；标准模式更省内存 */
+  function getRenderDpr(p, fitZoom, nativeScale) {
     const device = Math.min(window.devicePixelRatio || 1, 3);
-    let dpr = state.hd
-      ? Math.min(Math.max(device, 2) * 1.5, 4)
-      : Math.max(device, 1.25);
-    const maxDim = 4096;
-    const over = Math.max(p.w * fitZoom * dpr, p.h * fitZoom * dpr) / maxDim;
-    if (over > 1) dpr = dpr / over;
-    return dpr;
+    if (!state.hd) {
+      let dpr = Math.max(device, 1.25);
+      const over = Math.max(p.w, p.h) * fitZoom * dpr / 4096;
+      return over > 1 ? dpr / over : dpr;
+    }
+    const displayDpr = fitZoom * Math.max(device, 2);
+    let pxPerPt = Math.max(nativeScale || 3.2, displayDpr);
+    const lowMem = typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4;
+    const maxDim = lowMem ? 4096 : 6144;
+    const over = Math.max(p.w, p.h) * pxPerPt / maxDim;
+    if (over > 1) pxPerPt = pxPerPt / over;
+    return pxPerPt / fitZoom;
   }
 
   /** 按当前缩放重新计算每页尺寸，并对可见页重新渲染 */
@@ -465,7 +526,16 @@
     try {
       if (gen !== state.generation) return;
       const fitZoom = state.fitScale * state.zoom;
-      const dpr = getRenderDpr(p, fitZoom);
+      if (state.hd && !state.nativeScales[i]) {
+        if (!state.nativePending[i]) {
+          state.nativePending[i] = detectNativeScale(page).then(function(scale) {
+            state.nativeScales[i] = scale || 3.2;
+          });
+        }
+        await state.nativePending[i];
+        if (gen !== state.generation) return;
+      }
+      const dpr = getRenderDpr(p, fitZoom, state.nativeScales[i]);
       const viewport = page.getViewport({ scale: fitZoom * dpr });
       let canvas = p.canvas;
       if (!canvas) {
